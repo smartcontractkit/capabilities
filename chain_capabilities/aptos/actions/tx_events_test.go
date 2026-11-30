@@ -9,15 +9,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	aptostypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/aptos"
+	eventspb "github.com/smartcontractkit/chainlink-protos/workflows/go/v2"
 
 	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 )
 
 type recordingTxEventEmitter struct {
-	events []*txevents.ChainTransactionObserved
+	events []*eventspb.ChainTransactionObserved
 }
 
-func (r *recordingTxEventEmitter) Emit(_ context.Context, ev *txevents.ChainTransactionObserved) error {
+func (r *recordingTxEventEmitter) Emit(_ context.Context, ev *eventspb.ChainTransactionObserved) error {
 	r.events = append(r.events, ev)
 	return nil
 }
@@ -41,7 +42,7 @@ func TestWriteReport_EmitsChargedTransaction(t *testing.T) {
 		require.Nil(t, capErr)
 		require.Len(t, rec.events, 1)
 		require.Equal(t, "0xalready", rec.events[0].TxHash)
-		require.Equal(t, txevents.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
 		require.Equal(t, reqMeta.WorkflowExecutionID, rec.events[0].WorkflowExecutionId)
 		require.Equal(t, testChainSelector, rec.events[0].ChainSelector)
 	})
@@ -62,7 +63,7 @@ func TestWriteReport_EmitsChargedTransaction(t *testing.T) {
 		require.Nil(t, capErr)
 		require.Len(t, rec.events, 1)
 		require.Equal(t, "0xabc", rec.events[0].TxHash)
-		require.Equal(t, txevents.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
 	})
 
 	t.Run("duplicate submit emits the successful transaction, not the reverted one", func(t *testing.T) {
@@ -83,7 +84,7 @@ func TestWriteReport_EmitsChargedTransaction(t *testing.T) {
 		require.Nil(t, capErr)
 		require.Len(t, rec.events, 1)
 		require.Equal(t, "0xreal", rec.events[0].TxHash)
-		require.Equal(t, txevents.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
 	})
 
 	t.Run("charged failed transaction is emitted and an uncharged one is not", func(t *testing.T) {
@@ -102,7 +103,7 @@ func TestWriteReport_EmitsChargedTransaction(t *testing.T) {
 		require.Nil(t, capErr)
 		require.Len(t, rec.events, 1)
 		require.Equal(t, "0xmine", rec.events[0].TxHash)
-		require.Equal(t, txevents.TxStatus_TX_STATUS_REVERTED, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TxStatus_TX_STATUS_REVERTED, rec.events[0].TxStatus)
 	})
 
 	t.Run("disabled emission records nothing", func(t *testing.T) {

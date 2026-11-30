@@ -20,11 +20,12 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	stellartypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/stellar"
+	eventspb "github.com/smartcontractkit/chainlink-protos/workflows/go/v2"
 
 	capcommon "github.com/smartcontractkit/capabilities/chain_capabilities/common"
 	ts "github.com/smartcontractkit/capabilities/chain_capabilities/common/transmission_schedule"
-
 	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
+
 	"github.com/smartcontractkit/capabilities/chain_capabilities/stellar/metering"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/stellar/monitoring"
 )
@@ -88,17 +89,18 @@ func (s *Stellar) executeWriteReport(
 	metadata capabilities.RequestMetadata,
 	telemetryContext monitoring.TelemetryContext,
 ) (*stellarcap.WriteReportReply, capabilities.ResponseMetadata, error) {
+	lggr := s.messageBuilder.RequestLggr(s.lggr, telemetryContext)
 	wr := &writeReport{
 		service:               s.StellarService,
 		forwarderClient:       s.forwarderClient,
-		lggr:                  s.messageBuilder.RequestLggr(s.lggr, telemetryContext),
+		lggr:                  lggr,
 		chainSelector:         s.chainSelector,
 		reportSizeLimit:       s.reportSizeLimit,
 		maxResourceFeeLimit:   s.maxResourceFeeLimit,
 		transmissionScheduler: s.transmissionScheduler,
 		messageBuilder:        s.messageBuilder,
 		beholderProcessor:     s.beholderProcessor,
-		txReporter:            txevents.NewReporter(s.txEvents, s.chainSelector, metadata, s.lggr),
+		txReporter:            txevents.NewReporter(s.txEvents, s.chainSelector, metadata, lggr),
 	}
 	return wr.execute(ctx, request, metadata, telemetryContext)
 }
@@ -143,47 +145,8 @@ func (wr *writeReport) execute(
 	}
 
 	switch info.State {
-	case TransmissionStateSucceeded:
-		txHash, hashErr := txHashRetriever.GetSuccessfulTransmissionHash(ctx)
-		if hashErr != nil {
-			wr.lggr.Errorw("Returning without a transmission attempt - prior transmission succeeded, but failed to retrieve its tx hash", "error", hashErr)
-			return nil, capabilities.ResponseMetadata{}, hashErr
-		}
-		reply, err := wr.buildSuccessReply(ctx, request, telemetryContext, txHash)
-		if err != nil {
-			return nil, capabilities.ResponseMetadata{}, err
-		}
-		return reply, wr.billed(ctx, txHash, txevents.TxStatus_TX_STATUS_SUCCESS, wr.meteringFromReply(reply)), nil
-	case TransmissionStateInvalidReceiver:
-		txHash, hashErr := txHashRetriever.GetFailedTransmissionHash(ctx)
-		if hashErr != nil {
-			if errors.Is(hashErr, ErrUnexpectedSuccessfulTransmission) {
-				wr.emitInvalidTransmissionState(ctx, request, telemetryContext, info, transmissionID, writeReportUnexpectedSuccessfulTransmissionMessage, hashErr.Error())
-			} else {
-				wr.lggr.Errorw("Returning without a transmission attempt - prior transmission marked receiver invalid, but failed to retrieve its tx hash", "error", hashErr)
-			}
-			return nil, capabilities.ResponseMetadata{}, hashErr
-		}
-		reply, err := wr.buildRevertReplyFromTx(ctx, request, telemetryContext, txHash, info, transmissionID)
-		if err != nil {
-			return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(info, transmissionID, err)
-		}
-		return reply, wr.billed(ctx, txHash, txevents.TxStatus_TX_STATUS_SUCCESS, wr.meteringFromReply(reply)), nil
-	case TransmissionStateFailed:
-		txHash, hashErr := txHashRetriever.GetFailedTransmissionHash(ctx)
-		if hashErr != nil {
-			if errors.Is(hashErr, ErrUnexpectedSuccessfulTransmission) {
-				wr.emitInvalidTransmissionState(ctx, request, telemetryContext, info, transmissionID, writeReportUnexpectedSuccessfulTransmissionMessage, hashErr.Error())
-			} else {
-				wr.lggr.Errorw("Returning without a transmission attempt - prior transmission failed, but failed to retrieve its tx hash", "error", hashErr)
-			}
-			return nil, capabilities.ResponseMetadata{}, hashErr
-		}
-		reply, err := wr.buildRevertReplyFromTx(ctx, request, telemetryContext, txHash, info, transmissionID)
-		if err != nil {
-			return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(info, transmissionID, err)
-		}
-		return reply, wr.billed(ctx, txHash, txevents.TxStatus_TX_STATUS_SUCCESS, wr.meteringFromReply(reply)), nil
+	case TransmissionStateSucceeded, TransmissionStateInvalidReceiver, TransmissionStateFailed:
+		return wr.replyFromRecordedTransmission(ctx, request, telemetryContext, info, transmissionID, txHashRetriever)
 	case TransmissionStateNotAttempted:
 	case TransmissionStateUnknown:
 		// Unknown state must not authorize spend.
@@ -201,14 +164,17 @@ func (wr *writeReport) execute(
 	}
 	simResp, err := wr.forwarderClient.SimulateReport(ctx, transmitter, request.ContractId, request.Report)
 	if err != nil {
-		return nil, capabilities.ResponseMetadata{}, fmt.Errorf("%s pre-submit report simulation failed: %w", capcommon.UserError, err)
+		return wr.determineOutcome(ctx, request, telemetryContext, transmissionID, txHashRetriever,
+			fmt.Errorf("%s pre-submit report simulation failed: %w", capcommon.UserError, err))
 	}
 	if simResp.Error != "" || !simResp.Success {
-		return nil, capabilities.ResponseMetadata{}, fmt.Errorf("%s pre-submit report simulation indicated receiver cannot accept the report: %s", capcommon.UserError, simResp.Error)
+		return wr.determineOutcome(ctx, request, telemetryContext, transmissionID, txHashRetriever,
+			fmt.Errorf("%s pre-submit report simulation indicated receiver cannot accept the report: %s", capcommon.UserError, simResp.Error))
 	}
 	// The forwarder can return Ok while recording receiver failure; verify the event too.
 	if err = wr.forwarderClient.ValidateReportSimulation(simResp, transmissionID); err != nil {
-		return nil, capabilities.ResponseMetadata{}, fmt.Errorf("%s %w", capcommon.UserError, err)
+		return wr.determineOutcome(ctx, request, telemetryContext, transmissionID, txHashRetriever,
+			fmt.Errorf("%s %w", capcommon.UserError, err))
 	}
 	if simResp.MinResourceFee > 0 {
 		if err = wr.maxResourceFeeLimit.Check(ctx, uint64(simResp.MinResourceFee)); err != nil {
@@ -225,7 +191,7 @@ func (wr *writeReport) execute(
 
 	submitResp, err := wr.forwarderClient.InvokeOnReport(ctx, transmitter, request.ContractId, request.Report, transmissionID, maxResourceFee)
 	if err != nil {
-		return nil, capabilities.ResponseMetadata{}, err
+		return wr.determineOutcome(ctx, request, telemetryContext, transmissionID, txHashRetriever, err)
 	}
 	// Poll for the canonical on-chain transmission state. The forwarder may record the
 	// outcome after the tx confirms; retry until it is visible or the context expires.
@@ -257,7 +223,7 @@ func (wr *writeReport) execute(
 			if err != nil {
 				return nil, capabilities.ResponseMetadata{}, err
 			}
-			return reply, wr.billed(ctx, submitResp.TxHash, txevents.TxStatus_TX_STATUS_SUCCESS, wr.meteringFromReply(reply)), nil
+			return reply, wr.meteringFromReply(ctx, reply, transmissionOutcomeFromState(postInfo.State)), nil
 		}
 
 		txHash, err := txHashRetriever.GetSuccessfulTransmissionHash(ctx)
@@ -273,15 +239,17 @@ func (wr *writeReport) execute(
 		if err != nil {
 			return nil, capabilities.ResponseMetadata{}, err
 		}
-		return reply, wr.billed(ctx, txHash, txevents.TxStatus_TX_STATUS_SUCCESS, wr.meteringFromReply(reply)), nil
+		return reply, wr.meteringFromReply(ctx, reply, transmissionOutcomeFromState(postInfo.State)), nil
 	case TransmissionStateFailed, TransmissionStateInvalidReceiver:
-		if submitResp.TxStatus == stellartypes.TxSuccess && submitResp.TxHash != "" {
+		// Only InvalidReceiver may return the local hash, because it is terminal so a single tx can
+		// record it, while Failed is retryable and must use the earliest failed hash so all nodes agree.
+		if postInfo.State == TransmissionStateInvalidReceiver && submitResp.TxStatus == stellartypes.TxSuccess && submitResp.TxHash != "" {
 			wr.lggr.Errorw("Made a new transmission attempt - transmission failed", "txHash", submitResp.TxHash, "transmissionState", postInfo.State)
 			reply, err := wr.buildRevertReplyFromTx(ctx, request, telemetryContext, submitResp.TxHash, postInfo, transmissionID)
 			if err != nil {
 				return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(postInfo, transmissionID, err)
 			}
-			return reply, wr.billed(ctx, submitResp.TxHash, txevents.TxStatus_TX_STATUS_SUCCESS, wr.meteringFromReply(reply)), nil
+			return reply, wr.meteringFromReply(ctx, reply, transmissionOutcomeFromState(postInfo.State)), nil
 		}
 
 		txHash, err := txHashRetriever.GetFailedTransmissionHash(ctx)
@@ -303,7 +271,7 @@ func (wr *writeReport) execute(
 		if err != nil {
 			return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(postInfo, transmissionID, err)
 		}
-		return reply, wr.billed(ctx, txHash, txevents.TxStatus_TX_STATUS_SUCCESS, wr.meteringFromReply(reply)), nil
+		return reply, wr.meteringFromReply(ctx, reply, transmissionOutcomeFromState(postInfo.State)), nil
 	default:
 		wr.lggr.Errorw("Invalid transmission state after submit", "state", postInfo.State, "localTxStatus", submitResp.TxStatus)
 		wr.emitInvalidTransmissionState(ctx, request, telemetryContext, postInfo, transmissionID, "WriteReport invalid transmission state after submit", invalidTransmissionStateError(postInfo.State).Error())
@@ -436,23 +404,108 @@ func (wr *writeReport) pollTransmissionInfo(
 	}
 }
 
-// billed emits ChainTransactionObserved when meta charges for txHash.
-func (wr *writeReport) billed(ctx context.Context, txHash string, status txevents.TxStatus, meta capabilities.ResponseMetadata) capabilities.ResponseMetadata {
-	if len(meta.Metering) > 0 {
-		wr.txReporter.Charged(ctx, txHash, status)
+// transmissionOutcomeFromState maps the forwarder's transmission state to the event outcome.
+func transmissionOutcomeFromState(state TransmissionState) eventspb.TransmissionOutcome {
+	switch state {
+	case TransmissionStateSucceeded:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_SUCCEEDED
+	case TransmissionStateInvalidReceiver:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_INVALID_RECEIVER
+	case TransmissionStateFailed:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_RECEIVER_REVERTED
+	case TransmissionStateNotAttempted:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_NOT_ATTEMPTED
+	default:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_UNSPECIFIED
 	}
-	return meta
 }
 
-// meteringFromReply returns billing metadata carrying the on-chain transaction fee contained
-// in the reply, so that nodes returning early for a prior transmission still report the gas
-// spent on chain. An absent fee (unavailable from the chain) yields empty metadata.
-func (wr *writeReport) meteringFromReply(reply *stellarcap.WriteReportReply) capabilities.ResponseMetadata {
+// replyFromRecordedTransmission builds the reply for a transmission the forwarder already
+// recorded, without a transmission attempt from this node.
+func (wr *writeReport) replyFromRecordedTransmission(
+	ctx context.Context,
+	request *stellarcap.WriteReportRequest,
+	telemetryContext monitoring.TelemetryContext,
+	info TransmissionInfo,
+	transmissionID TransmissionID,
+	txHashRetriever TxHashRetriever,
+) (*stellarcap.WriteReportReply, capabilities.ResponseMetadata, error) {
+	switch info.State {
+	case TransmissionStateSucceeded:
+		txHash, hashErr := txHashRetriever.GetSuccessfulTransmissionHash(ctx)
+		if hashErr != nil {
+			wr.lggr.Errorw("Returning without a transmission attempt - prior transmission succeeded, but failed to retrieve its tx hash", "error", hashErr)
+			return nil, capabilities.ResponseMetadata{}, hashErr
+		}
+		reply, err := wr.buildSuccessReply(ctx, request, telemetryContext, txHash)
+		if err != nil {
+			return nil, capabilities.ResponseMetadata{}, err
+		}
+		return reply, wr.meteringFromReply(ctx, reply, transmissionOutcomeFromState(info.State)), nil
+	case TransmissionStateInvalidReceiver, TransmissionStateFailed:
+		txHash, hashErr := txHashRetriever.GetFailedTransmissionHash(ctx)
+		if hashErr != nil {
+			if errors.Is(hashErr, ErrUnexpectedSuccessfulTransmission) {
+				wr.emitInvalidTransmissionState(ctx, request, telemetryContext, info, transmissionID, writeReportUnexpectedSuccessfulTransmissionMessage, hashErr.Error())
+			} else {
+				wr.lggr.Errorw("Returning without a transmission attempt - prior transmission did not succeed, but failed to retrieve its tx hash", "error", hashErr, "transmissionState", info.State)
+			}
+			return nil, capabilities.ResponseMetadata{}, hashErr
+		}
+		reply, err := wr.buildRevertReplyFromTx(ctx, request, telemetryContext, txHash, info, transmissionID)
+		if err != nil {
+			return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(info, transmissionID, err)
+		}
+		return reply, wr.meteringFromReply(ctx, reply, transmissionOutcomeFromState(info.State)), nil
+	default:
+		return nil, capabilities.ResponseMetadata{}, invalidTransmissionStateError(info.State)
+	}
+}
+
+// determineOutcome returns the recorded on-chain outcome when a peer's transmission landed
+// while this node was simulating or submitting, which makes the forwarder reject this node's
+// report (AlreadyProcessed). Otherwise it returns cause.
+func (wr *writeReport) determineOutcome(
+	ctx context.Context,
+	request *stellarcap.WriteReportRequest,
+	telemetryContext monitoring.TelemetryContext,
+	transmissionID TransmissionID,
+	txHashRetriever TxHashRetriever,
+	cause error,
+) (*stellarcap.WriteReportReply, capabilities.ResponseMetadata, error) {
+	info, err := wr.forwarderClient.GetTransmissionInfo(ctx, transmissionID)
+	if err != nil || !isRecordedTransmission(info.State) {
+		return nil, capabilities.ResponseMetadata{}, cause
+	}
+	wr.lggr.Infow("Transmission was recorded on-chain while this node was simulating or submitting, returning its outcome", "cause", cause, "state", info.State)
+	return wr.replyFromRecordedTransmission(ctx, request, telemetryContext, info, transmissionID, txHashRetriever)
+}
+
+func isRecordedTransmission(state TransmissionState) bool {
+	return state == TransmissionStateSucceeded || state == TransmissionStateFailed || state == TransmissionStateInvalidReceiver
+}
+
+// meteringFromReply returns billing metadata carrying the on-chain fee of the transaction the
+// reply names, so every node bills the same canonical transaction whether it submitted it,
+// returned early for it, or sent a duplicate. An absent fee yields empty metadata.
+func (wr *writeReport) meteringFromReply(ctx context.Context, reply *stellarcap.WriteReportReply, outcome eventspb.TransmissionOutcome) capabilities.ResponseMetadata {
 	if reply.TransactionFee == nil {
 		wr.lggr.Warnw("Transaction fee unavailable in reply; skipping metering", "txHash", reply.GetTxHash())
 		return capabilities.ResponseMetadata{}
 	}
+	wr.txReporter.Charged(ctx, reply.GetTxHash(), txStatusFromReply(reply.GetTxStatus()), outcome)
 	return metering.GetResponseMetadataWriteReport(*reply.TransactionFee, wr.chainSelector)
+}
+
+func txStatusFromReply(s stellarcap.TxStatus) eventspb.TxStatus {
+	switch s {
+	case stellarcap.TxStatus_TX_STATUS_SUCCESS:
+		return eventspb.TxStatus_TX_STATUS_SUCCESS
+	case stellarcap.TxStatus_TX_STATUS_REVERTED:
+		return eventspb.TxStatus_TX_STATUS_REVERTED
+	default:
+		return eventspb.TxStatus_TX_STATUS_UNSPECIFIED
+	}
 }
 
 func (wr *writeReport) checkEstimatedSpendLimit(metadata capabilities.RequestMetadata, estimatedFeeStroops uint64) error {

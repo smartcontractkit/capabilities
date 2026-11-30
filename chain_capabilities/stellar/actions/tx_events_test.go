@@ -8,15 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	stellartypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/stellar"
-
-	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
+	eventspb "github.com/smartcontractkit/chainlink-protos/workflows/go/v2"
 )
 
 type recordingTxEventEmitter struct {
-	events []*txevents.ChainTransactionObserved
+	events []*eventspb.ChainTransactionObserved
 }
 
-func (r *recordingTxEventEmitter) Emit(_ context.Context, ev *txevents.ChainTransactionObserved) error {
+func (r *recordingTxEventEmitter) Emit(_ context.Context, ev *eventspb.ChainTransactionObserved) error {
 	r.events = append(r.events, ev)
 	return nil
 }
@@ -39,7 +38,8 @@ func TestWriteReport_EmitsChargedTransaction(t *testing.T) {
 		require.Nil(t, capErr)
 		require.Len(t, rec.events, 1)
 		require.Equal(t, testTxHash, rec.events[0].TxHash)
-		require.Equal(t, txevents.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_SUCCEEDED, rec.events[0].TransmissionOutcome)
 		require.Equal(t, reqMeta.WorkflowExecutionID, rec.events[0].WorkflowExecutionId)
 		require.Equal(t, testWRChainSelector, rec.events[0].ChainSelector)
 	})
@@ -64,7 +64,8 @@ func TestWriteReport_EmitsChargedTransaction(t *testing.T) {
 		require.Nil(t, capErr)
 		require.Len(t, rec.events, 1)
 		require.Equal(t, testTxHash, rec.events[0].TxHash)
-		require.Equal(t, txevents.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_SUCCEEDED, rec.events[0].TransmissionOutcome)
 	})
 
 	t.Run("duplicate submit emits the canonical transaction that was charged", func(t *testing.T) {
@@ -94,6 +95,7 @@ func TestWriteReport_EmitsChargedTransaction(t *testing.T) {
 		require.Len(t, rec.events, 1)
 		// The canonical transaction is the one billed, not the local duplicate submit.
 		require.Equal(t, "abc123txhash", rec.events[0].TxHash)
-		require.Equal(t, txevents.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TxStatus_TX_STATUS_SUCCESS, rec.events[0].TxStatus)
+		require.Equal(t, eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_SUCCEEDED, rec.events[0].TransmissionOutcome)
 	})
 }

@@ -192,7 +192,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 
 	messageBuilder := monitoring.NewMessageBuilder(chainInfo, c.CapabilityInfo, cfg.Transmitter.String())
 
-	client := beholder.GetClient().ForName("solana_capability")
+	client := beholder.GetClient().ForName("solana_capability") //nolint:staticcheck // SA1019: migrate off beholder globals
 	metrics, err := monitoring.NewMetrics()
 	if err != nil {
 		return fmt.Errorf("failed to create metrics: %w", err)
@@ -358,7 +358,6 @@ func (c *capabilityGRPCService) unmarshalConfig(configStr string) (*config.Confi
 		cfg.MaxUnknownRequestsCacheSize = defaultMaxUnknownRequestsCacheSize
 		c.lggr.Infof("MaxUnknownRequestsCacheSize is zero, setting to %d.", cfg.MaxUnknownRequestsCacheSize)
 	}
-	cfg.TxEvents = cfg.TxEvents.Normalized()
 
 	return &cfg, nil
 }
