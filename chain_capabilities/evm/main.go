@@ -38,6 +38,7 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
 	"github.com/smartcontractkit/chainlink-common/pkg/resourcemanager"
+	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
@@ -219,17 +220,14 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		return fmt.Errorf("error when creating oracle: %w", err)
 	}
 
-	services := []serviceManager{
-		{"consensusHandler", c.consensusHandler.Start, c.consensusHandler.Close},
-		{"requestPoller", c.requestPoller.Start, c.requestPoller.Close},
-		{"oracle", c.oracle.Start, func() error { return c.oracle.Close(context.Background()) }},
-		{"heightProvider", c.heightProvider.Start, c.heightProvider.Close},
-		{"triggerService", c.triggerService.Start, c.triggerService.Close},
-	}
+	toStart := []services.StartClose{c.consensusHandler, c.requestPoller, oracleService{c.oracle}, c.heightProvider, c.triggerService}
 	if c.gasMeter != nil {
-		services = append(services, serviceManager{"gasMeter", c.gasMeter.Start, c.gasMeter.Close})
+		toStart = append(toStart, c.gasMeter)
 	}
-	if err := startAll(ctx, c.lggr, services); err != nil {
+	// Nothing closes the capability after a failed Initialise, so MultiStart must
+	// close whatever it already started.
+	var ms services.MultiStart
+	if err := ms.Start(ctx, toStart...); err != nil {
 		return err
 	}
 
@@ -237,29 +235,9 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	return nil
 }
 
-type serviceManager struct {
-	name  string
-	start func(context.Context) error
-	close func() error
-}
+type oracleService struct{ core.Oracle }
 
-// startAll starts services in order. If one fails, the services already started
-// are closed in reverse order before returning. Initialise is not retried and the
-// LOOP server closes every host connection when it returns an error, so anything
-// left running would spin forever against closed connections.
-func startAll(ctx context.Context, lggr logger.Logger, services []serviceManager) error {
-	for i, s := range services {
-		if err := s.start(ctx); err != nil {
-			for j := i - 1; j >= 0; j-- {
-				if cerr := services[j].close(); cerr != nil {
-					lggr.Errorw("failed to close service after startup failure", "service", services[j].name, "err", cerr)
-				}
-			}
-			return err
-		}
-	}
-	return nil
-}
+func (o oracleService) Close() error { return o.Oracle.Close(context.Background()) }
 
 func (c *capabilityGRPCService) unmarshalConfig(configStr string) (*config.Config, error) {
 	var cfg config.Config
@@ -317,7 +295,25 @@ func (c *capabilityGRPCService) Start(_ context.Context) error {
 
 func (c *capabilityGRPCService) Close() error {
 	c.lggr.Infof("Closing %s", CapabilityName)
-	errs := errors.Join(c.EVM.Close(), c.requestPoller.Close(), c.consensusHandler.Close(), c.oracle.Close(context.Background()), c.triggerService.Close(), c.heightProvider.Close())
+	var errs error
+	if c.EVM != nil {
+		errs = errors.Join(errs, c.EVM.Close())
+	}
+	if c.requestPoller != nil {
+		errs = errors.Join(errs, c.requestPoller.Close())
+	}
+	if c.consensusHandler != nil {
+		errs = errors.Join(errs, c.consensusHandler.Close())
+	}
+	if c.oracle != nil {
+		errs = errors.Join(errs, c.oracle.Close(context.Background()))
+	}
+	if c.triggerService != nil {
+		errs = errors.Join(errs, c.triggerService.Close())
+	}
+	if c.heightProvider != nil {
+		errs = errors.Join(errs, c.heightProvider.Close())
+	}
 	if c.gasMeter != nil {
 		errs = errors.Join(errs, c.gasMeter.Close())
 	}

@@ -298,12 +298,10 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	}
 	c.lggr.Debugw("Created Aptos actions")
 
-	if err := startAll(ctx, c.lggr, []serviceManager{
-		{"heightProvider", c.heightProvider.Start, c.heightProvider.Close},
-		{"consensusHandler", c.consensusHandler.Start, c.consensusHandler.Close},
-		{"requestPoller", c.requestPoller.Start, c.requestPoller.Close},
-		{"oracle", c.oracle.Start, func() error { return c.oracle.Close(context.Background()) }},
-	}); err != nil {
+	// Nothing closes the capability after a failed Initialise, so MultiStart must
+	// close whatever it already started.
+	var ms services.MultiStart
+	if err := ms.Start(ctx, c.heightProvider, c.consensusHandler, c.requestPoller, oracleService{c.oracle}); err != nil {
 		return err
 	}
 
@@ -439,26 +437,6 @@ func (c *capabilityGRPCService) unmarshalConfig(configStr string) (*config.Confi
 	return &cfg, nil
 }
 
-type serviceManager struct {
-	name  string
-	start func(context.Context) error
-	close func() error
-}
+type oracleService struct{ core.Oracle }
 
-// startAll starts services in order. If one fails, the services already started
-// are closed in reverse order before returning. Initialise is not retried and the
-// LOOP server closes every host connection when it returns an error, so anything
-// left running would spin forever against closed connections.
-func startAll(ctx context.Context, lggr logger.Logger, toStart []serviceManager) error {
-	for i, s := range toStart {
-		if err := s.start(ctx); err != nil {
-			for j := i - 1; j >= 0; j-- {
-				if cerr := toStart[j].close(); cerr != nil {
-					lggr.Errorw("failed to close service after startup failure", "service", toStart[j].name, "err", cerr)
-				}
-			}
-			return err
-		}
-	}
-	return nil
-}
+func (o oracleService) Close() error { return o.Oracle.Close(context.Background()) }

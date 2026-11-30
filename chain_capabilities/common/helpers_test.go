@@ -162,3 +162,59 @@ func TestAverageRequestTimeout(t *testing.T) {
 		require.Equal(t, 3*time.Second*defaultRequestTimeoutToUnknownTTLMultiplier, got)
 	})
 }
+
+type recordingService struct {
+	name     string
+	startErr error
+	events   *[]string
+}
+
+func (s recordingService) Start(context.Context) error {
+	*s.events = append(*s.events, "start "+s.name)
+	return s.startErr
+}
+
+func (s recordingService) Close() error {
+	*s.events = append(*s.events, "close "+s.name)
+	return nil
+}
+
+func TestStartServices(t *testing.T) {
+	t.Run("closes already-started services in reverse order on failure", func(t *testing.T) {
+		var events []string
+		startErr := errors.New("failed to list pending events: context deadline exceeded")
+
+		err := StartServices(t.Context(),
+			recordingService{"a", nil, &events},
+			recordingService{"b", nil, &events},
+			recordingService{"trigger", startErr, &events},
+			recordingService{"never", nil, &events},
+		)
+
+		require.ErrorIs(t, err, startErr)
+		require.Equal(t, []string{"start a", "start b", "start trigger", "close b", "close a"}, events)
+	})
+
+	t.Run("closes nothing on success", func(t *testing.T) {
+		var events []string
+
+		require.NoError(t, StartServices(t.Context(), recordingService{"a", nil, &events}, recordingService{"b", nil, &events}))
+		require.Equal(t, []string{"start a", "start b"}, events)
+	})
+}
+
+type fakeOracle struct{ closeCtx context.Context }
+
+func (o *fakeOracle) Start(context.Context) error { return nil }
+
+func (o *fakeOracle) Close(ctx context.Context) error {
+	o.closeCtx = ctx
+	return errors.New("oracle close failed")
+}
+
+func TestOracleService(t *testing.T) {
+	oracle := &fakeOracle{}
+
+	require.EqualError(t, OracleService{oracle}.Close(), "oracle close failed")
+	require.NotNil(t, oracle.closeCtx)
+}
