@@ -454,6 +454,8 @@ github.com/sirupsen/logrus v1.4.1/go.mod h1:ni0Sbl8bgC9z8RoU9G6nDWqqs/fq4eDPysMB
 github.com/sirupsen/logrus v1.4.2/go.mod h1:tLMulIdttU9McNUspp0xgXVQah82FyeX6MwdIuYE2rE=
 github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261120181236-ef6b4d58e2ee h1:ZF8Ai3Z0DCoIWl5RHN/ZeP32RwRxcwHXyufnr/wdsr8=
 github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261120181236-ef6b4d58e2ee/go.mod h1:QYwbfoSYG8x9VcNLvZlfudgRpeVO/g+HBcnlhv65lbw=
+github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261130124848-f4db5d3d455d h1:j9P9z0H50VfCjWZi9Svsnaoq/3NaHZDJ5ayan11cCTo=
+github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261130124848-f4db5d3d455d/go.mod h1:uJnplVSNrS9Wuk+LuVu80jo6ij6U5jXsHLaz1LoiEAQ=
 github.com/smartcontractkit/capabilities/libs v0.0.0-20261001142216-b1dea8dbb961 h1:2+0wOWEiYcEm0XlS1HwgH09y/3qZ0zjokTdbExY2VQQ=
 github.com/smartcontractkit/capabilities/libs v0.0.0-20261001142216-b1dea8dbb961/go.mod h1:h4kazMLsDM6CsKl2OnT9AtCHhhRsFptA/OTM7Hkj2GE=
 github.com/smartcontractkit/chain-selectors v1.0.112 h1:3VO+ttHsqGzPviMmb1AsIT5+rXVgz/Xx6wmvTpamrzE=
