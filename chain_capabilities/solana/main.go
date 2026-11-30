@@ -221,7 +221,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		c.lggr.Infow("DeltaStage not configured, transmission scheduling disabled")
 	}
 
-	var toStart []services.StartClose
+	var toStart []interface{ Start(context.Context) error }
 	if cfg.ReadsEnabled {
 		consensusMetrics, err := consMetrics.NewConsensusMetrics(chainInfo)
 		if err != nil {
@@ -246,7 +246,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		if err != nil {
 			return fmt.Errorf("error when creating oracle: %w", err)
 		}
-		toStart = append(toStart, c.requestPoller, c.consensusHandler, oracleService{c.oracle})
+		toStart = append(toStart, c.requestPoller, c.consensusHandler, c.oracle)
 	} else {
 		c.lggr.Warn("Initialising solana oracle required for chain reads is disabled")
 	}
@@ -277,11 +277,10 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	}
 
 	toStart = append(toStart, c.triggerService)
-	// Nothing closes the capability after a failed Initialise, so MultiStart must
-	// close whatever it already started.
-	var ms services.MultiStart
-	if err := ms.Start(ctx, toStart...); err != nil {
-		return err
+	for _, service := range toStart {
+		if err := service.Start(ctx); err != nil {
+			return err
+		}
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)
@@ -371,7 +370,3 @@ type closeFunc func() error
 func (f closeFunc) Close() error {
 	return f()
 }
-
-type oracleService struct{ core.Oracle }
-
-func (o oracleService) Close() error { return o.Oracle.Close(context.Background()) }

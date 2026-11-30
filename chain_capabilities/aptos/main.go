@@ -298,11 +298,11 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	}
 	c.lggr.Debugw("Created Aptos actions")
 
-	// Nothing closes the capability after a failed Initialise, so MultiStart must
-	// close whatever it already started.
-	var ms services.MultiStart
-	if err := ms.Start(ctx, c.heightProvider, c.consensusHandler, c.requestPoller, oracleService{c.oracle}); err != nil {
-		return err
+	startServices := []interface{ Start(context.Context) error }{c.heightProvider, c.consensusHandler, c.requestPoller, c.oracle}
+	for _, service := range startServices {
+		if err := service.Start(ctx); err != nil {
+			return err
+		}
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)
@@ -436,7 +436,3 @@ func (c *capabilityGRPCService) unmarshalConfig(configStr string) (*config.Confi
 	}
 	return &cfg, nil
 }
-
-type oracleService struct{ core.Oracle }
-
-func (o oracleService) Close() error { return o.Oracle.Close(context.Background()) }

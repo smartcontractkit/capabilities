@@ -38,7 +38,6 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
 	"github.com/smartcontractkit/chainlink-common/pkg/resourcemanager"
-	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
@@ -220,24 +219,19 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		return fmt.Errorf("error when creating oracle: %w", err)
 	}
 
-	toStart := []services.StartClose{c.consensusHandler, c.requestPoller, oracleService{c.oracle}, c.heightProvider, c.triggerService}
+	startServices := []interface{ Start(context.Context) error }{c.consensusHandler, c.requestPoller, c.oracle, c.heightProvider, c.triggerService}
 	if c.gasMeter != nil {
-		toStart = append(toStart, c.gasMeter)
+		startServices = append(startServices, c.gasMeter)
 	}
-	// Nothing closes the capability after a failed Initialise, so MultiStart must
-	// close whatever it already started.
-	var ms services.MultiStart
-	if err := ms.Start(ctx, toStart...); err != nil {
-		return err
+	for _, service := range startServices {
+		if err := service.Start(ctx); err != nil {
+			return err
+		}
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)
 	return nil
 }
-
-type oracleService struct{ core.Oracle }
-
-func (o oracleService) Close() error { return o.Oracle.Close(context.Background()) }
 
 func (c *capabilityGRPCService) unmarshalConfig(configStr string) (*config.Config, error) {
 	var cfg config.Config
@@ -295,25 +289,7 @@ func (c *capabilityGRPCService) Start(_ context.Context) error {
 
 func (c *capabilityGRPCService) Close() error {
 	c.lggr.Infof("Closing %s", CapabilityName)
-	var errs error
-	if c.EVM != nil {
-		errs = errors.Join(errs, c.EVM.Close())
-	}
-	if c.requestPoller != nil {
-		errs = errors.Join(errs, c.requestPoller.Close())
-	}
-	if c.consensusHandler != nil {
-		errs = errors.Join(errs, c.consensusHandler.Close())
-	}
-	if c.oracle != nil {
-		errs = errors.Join(errs, c.oracle.Close(context.Background()))
-	}
-	if c.triggerService != nil {
-		errs = errors.Join(errs, c.triggerService.Close())
-	}
-	if c.heightProvider != nil {
-		errs = errors.Join(errs, c.heightProvider.Close())
-	}
+	errs := errors.Join(c.EVM.Close(), c.requestPoller.Close(), c.consensusHandler.Close(), c.oracle.Close(context.Background()), c.triggerService.Close(), c.heightProvider.Close())
 	if c.gasMeter != nil {
 		errs = errors.Join(errs, c.gasMeter.Close())
 	}
