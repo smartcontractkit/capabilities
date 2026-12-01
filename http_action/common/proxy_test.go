@@ -72,6 +72,17 @@ func TestNewHTTPClientProxy(t *testing.T) {
 		require.NotNil(t, proxy.client)
 		require.Equal(t, cfg, proxy.cfg)
 	})
+
+	t.Run("reuses connections like the gateway client", func(t *testing.T) {
+		proxy, err := NewHTTPClientProxy(ServiceConfig{}, logger.Test(t), newTestValidator(t), newTestMetrics(t))
+		require.NoError(t, err)
+		transport, ok := proxy.client.Client.Transport.(*http.Transport)
+		require.True(t, ok)
+		require.True(t, transport.ForceAttemptHTTP2)
+		require.Equal(t, maxIdleConnsPerHost, transport.MaxIdleConnsPerHost)
+		require.Equal(t, 90*time.Second, transport.IdleConnTimeout)
+		require.NotNil(t, transport.DialContext)
+	})
 }
 
 func TestSendRequest(t *testing.T) {

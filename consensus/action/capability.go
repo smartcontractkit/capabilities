@@ -250,6 +250,12 @@ func (c *consensusCapability) Simple(ctx context.Context, metadata capabilities.
 	ctx = metadata.ContextWithCRE(ctx)
 	lggr := c.requestLggr(metadata)
 
+	if exceeded, err := exceedsMessageDepth(input, maxInputMessageDepth); err != nil {
+		return nil, caperrors.NewPublicSystemError(fmt.Errorf("failed to serialise input: %w", err), caperrors.Internal)
+	} else if exceeded {
+		return nil, caperrors.NewPublicUserError(fmt.Errorf("consensus input exceeds maximum nesting depth of %d", maxInputMessageDepth), caperrors.InvalidArgument)
+	}
+
 	if err := decodeObservationType(lggr, input); err != nil {
 		responseAndMetadata := capabilities.ResponseAndMetadata[*valuespb.Value]{}
 		return &responseAndMetadata, caperrors.NewPublicSystemError(fmt.Errorf("failed to decode observation: %w", err), caperrors.InvalidArgument)
@@ -277,17 +283,24 @@ func (c *consensusCapability) Simple(ctx context.Context, metadata capabilities.
 			return nil, reqSizeErr
 		}
 
-		lggr.Debugw("request size validation failed with user error, sending as error input to consensus",
-			"err", reqSizeErr,
-			"requestSize", requestSize)
-
-		input = &sdk.SimpleConsensusInputs{
+		fallbackInput := &sdk.SimpleConsensusInputs{
 			Observation: &sdk.SimpleConsensusInputs_Error{
 				Error: reqSizeErr.Error(),
 			},
 			Descriptors: input.Descriptors,
 			Default:     input.Default,
 		}
+		// Descriptors and Default are kept when the observation is replaced, so the replacement must fit too.
+		if _, fallbackSizeErr := c.validateRequestSize(ctx, lggr, consensusRequestMetaData, fallbackInput); fallbackSizeErr != nil {
+			lggr.Debugw("error input still exceeds request size limit, rejecting request", "err", fallbackSizeErr)
+			return nil, fallbackSizeErr
+		}
+
+		lggr.Debugw("request size validation failed with user error, sending as error input to consensus",
+			"err", reqSizeErr,
+			"requestSize", requestSize)
+
+		input = fallbackInput
 	}
 
 	c.metrics.RecordRequestSize(ctx, float64(requestSize))
@@ -668,4 +681,16 @@ func validateSimpleConsensusInput(input *sdk.SimpleConsensusInputs) error {
 	}
 
 	return nil
+}
+
+// maxInputMessageDepth bounds protobuf message nesting of consensus inputs.
+const maxInputMessageDepth = 250
+
+// exceedsMessageDepth reports whether m has message nesting deeper than maxDepth, as counted by the protobuf decoder.
+func exceedsMessageDepth(m proto.Message, maxDepth int) (bool, error) {
+	b, err := proto.Marshal(m)
+	if err != nil {
+		return false, err
+	}
+	return (proto.UnmarshalOptions{RecursionLimit: maxDepth}).Unmarshal(b, m.ProtoReflect().Type().New().Interface()) != nil, nil
 }
