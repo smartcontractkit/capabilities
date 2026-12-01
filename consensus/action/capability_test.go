@@ -303,7 +303,7 @@ func Test_SimpleInputsSizeValidation_UserErrorSentToConsensus(t *testing.T) {
 	oracleFactory := testutils.NewOracleFactory(t, lggr)
 
 	capConfig := &ConsensusCapabilityConfig{
-		MaxRequestSizeBytes: 2,
+		MaxRequestSizeBytes: 500,
 	}
 
 	capConfigJSON, err := json.Marshal(capConfig)
@@ -329,7 +329,7 @@ func Test_SimpleInputsSizeValidation_UserErrorSentToConsensus(t *testing.T) {
 	}
 
 	input := &sdk.SimpleConsensusInputs{
-		Observation: &sdk.SimpleConsensusInputs_Value{Value: values.Proto(values.NewInt64(34))},
+		Observation: &sdk.SimpleConsensusInputs_Value{Value: values.Proto(values.NewString(strings.Repeat("x", 1000)))},
 		Descriptors: &sdk.ConsensusDescriptor{Descriptor_: &sdk.ConsensusDescriptor_Aggregation{Aggregation: sdk.AggregationType_AGGREGATION_TYPE_IDENTICAL}},
 	}
 
