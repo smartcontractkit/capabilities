@@ -1022,15 +1022,16 @@ func TestOutcome(t *testing.T) {
 			name:       "repeated request IDs in the query produce a single outcome each, in first-seen order",
 			requestIDs: []string{"request_2", "request_1", "request_2", "request_1", "request_2"},
 			nodesObservations: func() []types.Observation {
-				nodeObservations := func() types.Observation {
+				nodeObservations := func(dedupe bool) types.Observation {
 					return types.Observation{
+						EnableRequestIDDedupe: dedupe,
 						Observations: map[string]*types.RequestObservation{
 							"request_1": {Observation: &types.RequestObservation_EventuallyConsistent{EventuallyConsistent: []byte("value1")}},
 							"request_2": {Observation: &types.RequestObservation_EventuallyConsistent{EventuallyConsistent: []byte("value2")}},
 						},
 					}
 				}
-				return []types.Observation{nodeObservations(), nodeObservations(), nodeObservations()}
+				return []types.Observation{nodeObservations(true), nodeObservations(true), nodeObservations(true)}
 			}(),
 			expectedOutcome: &types.Outcome{
 				ChainHeight: chainHeight,
@@ -1042,6 +1043,39 @@ func TestOutcome(t *testing.T) {
 					{
 						RequestID: "request_1",
 						Outcome:   &types.RequestOutcome_EventuallyConsistent{EventuallyConsistent: []byte("value1")},
+					},
+				},
+			},
+		},
+		{
+			name:       "repeated request IDs are kept until a quorum agrees to dedupe",
+			requestIDs: []string{"request_2", "request_1", "request_2"},
+			nodesObservations: func() []types.Observation {
+				nodeObservations := func(dedupe bool) types.Observation {
+					return types.Observation{
+						EnableRequestIDDedupe: dedupe,
+						Observations: map[string]*types.RequestObservation{
+							"request_1": {Observation: &types.RequestObservation_EventuallyConsistent{EventuallyConsistent: []byte("value1")}},
+							"request_2": {Observation: &types.RequestObservation_EventuallyConsistent{EventuallyConsistent: []byte("value2")}},
+						},
+					}
+				}
+				return []types.Observation{nodeObservations(true), nodeObservations(true), nodeObservations(false)}
+			}(),
+			expectedOutcome: &types.Outcome{
+				ChainHeight: chainHeight,
+				Outcomes: []*types.RequestOutcome{
+					{
+						RequestID: "request_2",
+						Outcome:   &types.RequestOutcome_EventuallyConsistent{EventuallyConsistent: []byte("value2")},
+					},
+					{
+						RequestID: "request_1",
+						Outcome:   &types.RequestOutcome_EventuallyConsistent{EventuallyConsistent: []byte("value1")},
+					},
+					{
+						RequestID: "request_2",
+						Outcome:   &types.RequestOutcome_EventuallyConsistent{EventuallyConsistent: []byte("value2")},
 					},
 				},
 			},

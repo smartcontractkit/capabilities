@@ -71,6 +71,7 @@ type reportingPlugin struct {
 	requestsStore                RequestsHandler
 	metrics                      metrics.ConsensusMetrics
 	enableMissingRequestRecovery limits.GateLimiter
+	enableRequestIDDedupe        limits.GateLimiter
 }
 
 func newReportingPlugin(
@@ -94,6 +95,12 @@ func newReportingPlugin(
 	if err != nil {
 		return nil, fmt.Errorf("failed to create missing request recovery gate limiter: %w", err)
 	}
+
+	rp.enableRequestIDDedupe, err = limits.MakeGateLimiter(limitsFactory, cresettings.Default.RequestIDDedupeEnabled)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request ID dedupe gate limiter: %w", err)
+	}
+
 	return rp, nil
 }
 
@@ -201,6 +208,12 @@ func (rp *reportingPlugin) Observation(
 		rp.logger.Errorw("error checking if enableMissingRequestRecovery is enabled", "error", err)
 	}
 	observation.EnableMissingRequestRecovery = open
+
+	open, err = rp.enableRequestIDDedupe.IsOpen(ctx)
+	if err != nil {
+		rp.logger.Errorw("error checking if enableRequestIDDedupe is enabled", "error", err)
+	}
+	observation.EnableRequestIDDedupe = open
 
 	// add observations for requests provided by the leader in the query
 	err = rp.addObservations(ctx, query.RequestIDs, observation)
@@ -613,6 +626,43 @@ func (rp *reportingPlugin) agreeOnEnableMissingRequestRecovery(aos []attributedO
 	return false
 }
 
+// agreeOnEnableRequestIDDedupe reaches DON-wide quorum, once per round, on whether repeated
+// request IDs in the leader's query are deduped. Like missing-request recovery this is a per-node,
+// per-round capability vote, so mixed-version nodes keep producing the same outcome until enough
+// nodes are upgraded for 2F+1 of them to dedupe.
+func (rp *reportingPlugin) agreeOnEnableRequestIDDedupe(aos []attributedObservation) bool {
+	minMatching := byzQuorumSize(rp.config.N, rp.config.F)
+	counter := 0
+	for _, ob := range aos {
+		if ob.Observation.EnableRequestIDDedupe {
+			counter++
+			if counter >= minMatching {
+				rp.logger.Infow("Quorum reached for deduping request IDs from the leader's query",
+					"votes", counter, "required", minMatching)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// dedupeRequestIDs returns ids in first-seen order with duplicates removed.
+func dedupeRequestIDs(ids []string) []string {
+	if len(ids) <= 1 {
+		return ids
+	}
+	seen := make(map[string]struct{}, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
 func (rp *reportingPlugin) agreeOnEventuallyConsistentValue(requestID string, aos []attributedObservation) ([]byte, int, error) {
 	iterator := func(yield func(commontypes.OracleID, *observation[[32]byte, []byte]) bool) {
 		for _, ob := range aos {
@@ -833,15 +883,17 @@ func (rp *reportingPlugin) Outcome(
 		return nil, fmt.Errorf("failed to unmarshal request IDs: %w", err)
 	}
 
-	// The leader's query is untrusted and may repeat IDs; each request must yield at most one outcome.
-	seen := make(map[string]struct{}, len(query.RequestIDs))
-	requestIDs := make([]string, 0, len(query.RequestIDs))
-	for _, requestID := range query.RequestIDs {
-		if _, ok := seen[requestID]; ok {
-			continue
-		}
+	// The leader's query is untrusted and may repeat IDs; a repeated ID yields a second outcome
+	// and report for the same request. Gate the dedupe on DON quorum so mixed-version nodes
+	// commit the same outcome during a rollout.
+	requestIDs := query.RequestIDs
+	if rp.agreeOnEnableRequestIDDedupe(aos) {
+		requestIDs = dedupeRequestIDs(query.RequestIDs)
+	}
+
+	seen := make(map[string]struct{}, len(requestIDs))
+	for _, requestID := range requestIDs {
 		seen[requestID] = struct{}{}
-		requestIDs = append(requestIDs, requestID)
 	}
 
 	if prevOutcome := rp.tryUnmarshalPreviousOutcome(outctx); prevOutcome != nil && rp.agreeOnEnableMissingRequestRecovery(aos) {
@@ -1048,5 +1100,5 @@ func (rp *reportingPlugin) ShouldTransmitAcceptedReport(
 }
 
 func (rp *reportingPlugin) Close() error {
-	return rp.enableMissingRequestRecovery.Close()
+	return errors.Join(rp.enableMissingRequestRecovery.Close(), rp.enableRequestIDDedupe.Close())
 }

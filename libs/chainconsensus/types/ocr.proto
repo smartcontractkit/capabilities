@@ -61,6 +61,7 @@ message Observation {
   map<string, RequestObservation> observations = 2;
   repeated string missingRequestIDs = 3; // list of requests IDs that are known by observer, but not requested by leader
   bool enableMissingRequestRecovery = 4;
+  bool enableRequestIDDedupe = 5;
 }
 
 message RequestError {

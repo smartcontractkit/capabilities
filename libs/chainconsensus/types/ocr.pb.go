@@ -500,6 +500,7 @@ type Observation struct {
 	Observations                 map[string]*RequestObservation `protobuf:"bytes,2,rep,name=observations,proto3" json:"observations,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	MissingRequestIDs            []string                       `protobuf:"bytes,3,rep,name=missingRequestIDs,proto3" json:"missingRequestIDs,omitempty"` // list of requests IDs that are known by observer, but not requested by leader
 	EnableMissingRequestRecovery bool                           `protobuf:"varint,4,opt,name=enableMissingRequestRecovery,proto3" json:"enableMissingRequestRecovery,omitempty"`
+	EnableRequestIDDedupe        bool                           `protobuf:"varint,5,opt,name=enableRequestIDDedupe,proto3" json:"enableRequestIDDedupe,omitempty"`
 	unknownFields                protoimpl.UnknownFields
 	sizeCache                    protoimpl.SizeCache
 }
@@ -558,6 +559,13 @@ func (x *Observation) GetMissingRequestIDs() []string {
 func (x *Observation) GetEnableMissingRequestRecovery() bool {
 	if x != nil {
 		return x.EnableMissingRequestRecovery
+	}
+	return false
+}
+
+func (x *Observation) GetEnableRequestIDDedupe() bool {
+	if x != nil {
+		return x.EnableRequestIDDedupe
 	}
 	return false
 }
@@ -955,12 +963,13 @@ const file_ocr_proto_rawDesc = "" +
 	"\x05error\x18\x04 \x01(\fH\x00R\x05error\x12\x1c\n" +
 	"\bhashable\x18\x05 \x01(\fH\x00R\bhashable\x12P\n" +
 	"\bvolatile\x18\x06 \x01(\v22.chain_capabilities.evm.types.VolatileObservationsH\x00R\bvolatileB\r\n" +
-	"\vobservation\"\xa0\x03\n" +
+	"\vobservation\"\xd6\x03\n" +
 	"\vObservation\x12K\n" +
 	"\vchainHeight\x18\x01 \x01(\v2).chain_capabilities.evm.types.ChainHeightR\vchainHeight\x12_\n" +
 	"\fobservations\x18\x02 \x03(\v2;.chain_capabilities.evm.types.Observation.ObservationsEntryR\fobservations\x12,\n" +
 	"\x11missingRequestIDs\x18\x03 \x03(\tR\x11missingRequestIDs\x12B\n" +
-	"\x1cenableMissingRequestRecovery\x18\x04 \x01(\bR\x1cenableMissingRequestRecovery\x1aq\n" +
+	"\x1cenableMissingRequestRecovery\x18\x04 \x01(\bR\x1cenableMissingRequestRecovery\x124\n" +
+	"\x15enableRequestIDDedupe\x18\x05 \x01(\bR\x15enableRequestIDDedupe\x1aq\n" +
 	"\x11ObservationsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12F\n" +
 	"\x05value\x18\x02 \x01(\v20.chain_capabilities.evm.types.RequestObservationR\x05value:\x028\x01\"&\n" +
