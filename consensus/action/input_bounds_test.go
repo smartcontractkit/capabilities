@@ -22,6 +22,8 @@ import (
 	valuespb "github.com/smartcontractkit/chainlink-protos/cre/go/values/pb"
 
 	"github.com/smartcontractkit/capabilities/consensus/metrics"
+	"github.com/smartcontractkit/capabilities/consensus/oracle"
+	"github.com/smartcontractkit/capabilities/consensus/oracle/plugin"
 	"github.com/smartcontractkit/capabilities/consensus/oracle/plugin/batching"
 	"github.com/smartcontractkit/capabilities/consensus/oracle/types"
 	"github.com/smartcontractkit/capabilities/libs/testutils"
@@ -162,12 +164,46 @@ func Test_Simple_RejectsOversizedDescriptorsAndDefault(t *testing.T) {
 	requireCapErr(t, err, caperrors.LimitExceeded)
 }
 
-// An oversized observation must still fall back to Default, as before the Descriptors/Default size check.
-func Test_Simple_OversizedObservationFallsBackToDefault(t *testing.T) {
-	c := newBoundsTestCapability(t, 500)
+func Test_Simple_RejectsWhenErrorInputExceedsLimit(t *testing.T) {
+	const limit = 500
+	c := newBoundsTestCapability(t, limit)
+	md := newRequestMetaData()
+
+	mdSize := proto.Size(plugin.ToRequestMetaData(oracle.ConsensusRequestMetadata{
+		RequestMetadata: md,
+		KeyBundleID:     c.valueConsensusKeyBundleID,
+		ReportID:        "0000",
+		RequestType:     types.RequestType_VALUE_CONSENSUS,
+	}))
+	// Pick a Default so that Descriptors+Default+metadata lands exactly on the limit.
+	var dd *sdk.SimpleConsensusInputs
+	for n := range limit {
+		candidate := &sdk.SimpleConsensusInputs{
+			Descriptors: identicalDescriptor(),
+			Default:     values.Proto(values.NewString(strings.Repeat("d", n))),
+		}
+		if proto.Size(candidate)+mdSize == limit {
+			dd = candidate
+			break
+		}
+	}
+	require.NotNil(t, dd, "could not size Default to the limit")
 
 	input := &sdk.SimpleConsensusInputs{
-		Observation: &sdk.SimpleConsensusInputs_Value{Value: values.Proto(values.NewString(strings.Repeat("o", 1000)))},
+		Observation: &sdk.SimpleConsensusInputs_Value{Value: values.Proto(values.NewString("obs"))},
+		Descriptors: dd.Descriptors,
+		Default:     dd.Default,
+	}
+	_, err := c.Simple(t.Context(), md, input)
+	requireCapErr(t, err, caperrors.LimitExceeded)
+}
+
+// An oversized observation must still fall back to Default, as before the Descriptors/Default size check.
+func Test_Simple_OversizedObservationFallsBackToDefault(t *testing.T) {
+	c := newBoundsTestCapability(t, 2000)
+
+	input := &sdk.SimpleConsensusInputs{
+		Observation: &sdk.SimpleConsensusInputs_Value{Value: values.Proto(values.NewString(strings.Repeat("o", 3000)))},
 		Descriptors: identicalDescriptor(),
 		Default:     values.Proto(values.NewInt64(7)),
 	}

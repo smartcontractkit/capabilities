@@ -282,26 +282,24 @@ func (c *consensusCapability) Simple(ctx context.Context, metadata capabilities.
 			return nil, reqSizeErr
 		}
 
-		// Descriptors and Default are carried into consensus even when the observation is replaced, so they must fit on their own.
-		if _, ddSizeErr := c.validateRequestSize(ctx, lggr, consensusRequestMetaData, &sdk.SimpleConsensusInputs{
-			Descriptors: input.Descriptors,
-			Default:     input.Default,
-		}); ddSizeErr != nil {
-			lggr.Debugw("descriptors and default exceed request size limit, rejecting request", "err", ddSizeErr)
-			return nil, ddSizeErr
-		}
-
-		lggr.Debugw("request size validation failed with user error, sending as error input to consensus",
-			"err", reqSizeErr,
-			"requestSize", requestSize)
-
-		input = &sdk.SimpleConsensusInputs{
+		fallbackInput := &sdk.SimpleConsensusInputs{
 			Observation: &sdk.SimpleConsensusInputs_Error{
 				Error: reqSizeErr.Error(),
 			},
 			Descriptors: input.Descriptors,
 			Default:     input.Default,
 		}
+		// Descriptors and Default are kept when the observation is replaced, so the replacement must fit too.
+		if _, fallbackSizeErr := c.validateRequestSize(ctx, lggr, consensusRequestMetaData, fallbackInput); fallbackSizeErr != nil {
+			lggr.Debugw("error input still exceeds request size limit, rejecting request", "err", fallbackSizeErr)
+			return nil, fallbackSizeErr
+		}
+
+		lggr.Debugw("request size validation failed with user error, sending as error input to consensus",
+			"err", reqSizeErr,
+			"requestSize", requestSize)
+
+		input = fallbackInput
 	}
 
 	c.metrics.RecordRequestSize(ctx, float64(requestSize))
