@@ -16,7 +16,6 @@ import (
 	"golang.org/x/exp/maps"
 
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"go.opentelemetry.io/otel/metric"
 
@@ -251,7 +250,9 @@ func (c *consensusCapability) Simple(ctx context.Context, metadata capabilities.
 	ctx = metadata.ContextWithCRE(ctx)
 	lggr := c.requestLggr(metadata)
 
-	if exceedsMessageDepth(input.ProtoReflect(), maxInputMessageDepth) {
+	if exceeded, err := exceedsMessageDepth(input, maxInputMessageDepth); err != nil {
+		return nil, caperrors.NewPublicSystemError(fmt.Errorf("failed to serialise input: %w", err), caperrors.Internal)
+	} else if exceeded {
 		return nil, caperrors.NewPublicUserError(fmt.Errorf("consensus input exceeds maximum nesting depth of %d", maxInputMessageDepth), caperrors.InvalidArgument)
 	}
 
@@ -683,36 +684,13 @@ func validateSimpleConsensusInput(input *sdk.SimpleConsensusInputs) error {
 }
 
 // maxInputMessageDepth bounds protobuf message nesting of consensus inputs.
-const maxInputMessageDepth = 1000
+const maxInputMessageDepth = 250
 
-// exceedsMessageDepth reports whether m, counted as one level, has message nesting deeper than maxDepth.
-func exceedsMessageDepth(m protoreflect.Message, maxDepth int) bool {
-	if maxDepth <= 0 {
-		return true
+// exceedsMessageDepth reports whether m has message nesting deeper than maxDepth, as counted by the protobuf decoder.
+func exceedsMessageDepth(m proto.Message, maxDepth int) (bool, error) {
+	b, err := proto.Marshal(m)
+	if err != nil {
+		return false, err
 	}
-	exceeded := false
-	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		switch {
-		case fd.IsMap():
-			if fd.MapValue().Message() == nil {
-				return true
-			}
-			v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
-				exceeded = exceedsMessageDepth(mv.Message(), maxDepth-1)
-				return !exceeded
-			})
-		case fd.IsList():
-			if fd.Message() == nil {
-				return true
-			}
-			l := v.List()
-			for i := 0; i < l.Len() && !exceeded; i++ {
-				exceeded = exceedsMessageDepth(l.Get(i).Message(), maxDepth-1)
-			}
-		case fd.Message() != nil:
-			exceeded = exceedsMessageDepth(v.Message(), maxDepth-1)
-		}
-		return !exceeded
-	})
-	return exceeded
+	return (proto.UnmarshalOptions{RecursionLimit: maxDepth}).Unmarshal(b, m.ProtoReflect().Type().New().Interface()) != nil, nil
 }

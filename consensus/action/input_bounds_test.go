@@ -38,7 +38,7 @@ func nestedListValue(wraps int) *valuespb.Value {
 	return v
 }
 
-// nestedMapValue returns a Value with `wraps` Value->Map levels around a string leaf (2*wraps+1 message levels).
+// nestedMapValue returns a Value with `wraps` Value->Map->entry levels around a string leaf (3*wraps+1 decoder levels).
 func nestedMapValue(wraps int) *valuespb.Value {
 	v := &valuespb.Value{Value: &valuespb.Value_StringValue{StringValue: "x"}}
 	for range wraps {
@@ -47,7 +47,7 @@ func nestedMapValue(wraps int) *valuespb.Value {
 	return v
 }
 
-// nestedDescriptor returns a ConsensusDescriptor with `wraps` Descriptor->FieldsMap levels (2*wraps+1 message levels).
+// nestedDescriptor returns a ConsensusDescriptor with `wraps` Descriptor->FieldsMap->entry levels (3*wraps+1 decoder levels).
 func nestedDescriptor(wraps int) *sdk.ConsensusDescriptor {
 	d := &sdk.ConsensusDescriptor{Descriptor_: &sdk.ConsensusDescriptor_Aggregation{Aggregation: sdk.AggregationType_AGGREGATION_TYPE_IDENTICAL}}
 	for range wraps {
@@ -61,35 +61,39 @@ func identicalDescriptor() *sdk.ConsensusDescriptor {
 }
 
 func Test_exceedsMessageDepth(t *testing.T) {
-	// The root SimpleConsensusInputs adds one level on top of the nested field's 2*wraps+1.
-	const maxWraps = (maxInputMessageDepth - 2) / 2
-
+	// Total depth is root + leaf + levelsPerWrap*wraps; the decoder counts each map entry as a level.
 	tests := []struct {
-		name  string
-		build func(wraps int) *sdk.SimpleConsensusInputs
+		name          string
+		levelsPerWrap int
+		build         func(wraps int) *sdk.SimpleConsensusInputs
 	}{
-		{"default list", func(w int) *sdk.SimpleConsensusInputs {
+		{"default list", 2, func(w int) *sdk.SimpleConsensusInputs {
 			return &sdk.SimpleConsensusInputs{Default: nestedListValue(w)}
 		}},
-		{"default map", func(w int) *sdk.SimpleConsensusInputs {
+		{"default map", 3, func(w int) *sdk.SimpleConsensusInputs {
 			return &sdk.SimpleConsensusInputs{Default: nestedMapValue(w)}
 		}},
-		{"observation value", func(w int) *sdk.SimpleConsensusInputs {
+		{"observation value", 2, func(w int) *sdk.SimpleConsensusInputs {
 			return &sdk.SimpleConsensusInputs{Observation: &sdk.SimpleConsensusInputs_Value{Value: nestedListValue(w)}}
 		}},
-		{"descriptors", func(w int) *sdk.SimpleConsensusInputs {
+		{"descriptors", 3, func(w int) *sdk.SimpleConsensusInputs {
 			return &sdk.SimpleConsensusInputs{Descriptors: nestedDescriptor(w)}
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			require.False(t, exceedsMessageDepth(tt.build(maxWraps).ProtoReflect(), maxInputMessageDepth))
-			require.True(t, exceedsMessageDepth(tt.build(maxWraps+1).ProtoReflect(), maxInputMessageDepth))
+			maxWraps := (maxInputMessageDepth - 2) / tt.levelsPerWrap
+			require.False(t, mustExceedDepth(t, tt.build(maxWraps)))
+			require.True(t, mustExceedDepth(t, tt.build(maxWraps+1)))
 		})
 	}
+}
 
-	require.False(t, exceedsMessageDepth((&sdk.SimpleConsensusInputs{}).ProtoReflect(), 1))
-	require.True(t, exceedsMessageDepth((&sdk.SimpleConsensusInputs{}).ProtoReflect(), 0))
+func mustExceedDepth(t *testing.T, m proto.Message) bool {
+	t.Helper()
+	exceeded, err := exceedsMessageDepth(m, maxInputMessageDepth)
+	require.NoError(t, err)
+	return exceeded
 }
 
 func Test_MaxDepthInputRoundTrip(t *testing.T) {
@@ -99,7 +103,7 @@ func Test_MaxDepthInputRoundTrip(t *testing.T) {
 		Descriptors: identicalDescriptor(),
 		Default:     nestedListValue((maxInputMessageDepth - 2) / 2),
 	}
-	require.False(t, exceedsMessageDepth(input.ProtoReflect(), maxInputMessageDepth))
+	require.False(t, mustExceedDepth(t, input))
 
 	m, err := metrics.NewMetrics()
 	require.NoError(t, err)
