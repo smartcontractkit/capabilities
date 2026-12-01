@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/aptos-labs/aptos-go-sdk v1.12.1
-	github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261130124848-f4db5d3d455d
+	github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261201115309-d9988a75ee88
 	github.com/smartcontractkit/capabilities/libs v0.0.0-20261001142216-b1dea8dbb961
 	github.com/smartcontractkit/chain-selectors v1.0.104
 	github.com/smartcontractkit/chainlink-aptos v0.0.0-20260506112908-f0d993b5bd6d
