@@ -16,6 +16,7 @@ import (
 	"golang.org/x/exp/maps"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"go.opentelemetry.io/otel/metric"
 
@@ -250,6 +251,10 @@ func (c *consensusCapability) Simple(ctx context.Context, metadata capabilities.
 	ctx = metadata.ContextWithCRE(ctx)
 	lggr := c.requestLggr(metadata)
 
+	if exceedsMessageDepth(input.ProtoReflect(), maxInputMessageDepth) {
+		return nil, caperrors.NewPublicUserError(fmt.Errorf("consensus input exceeds maximum nesting depth of %d", maxInputMessageDepth), caperrors.InvalidArgument)
+	}
+
 	if err := decodeObservationType(lggr, input); err != nil {
 		responseAndMetadata := capabilities.ResponseAndMetadata[*valuespb.Value]{}
 		return &responseAndMetadata, caperrors.NewPublicSystemError(fmt.Errorf("failed to decode observation: %w", err), caperrors.InvalidArgument)
@@ -275,6 +280,15 @@ func (c *consensusCapability) Simple(ctx context.Context, metadata capabilities.
 			// Return system errors immediately
 			lggr.Errorw("failed to validate request size", "err", reqSizeErr)
 			return nil, reqSizeErr
+		}
+
+		// Descriptors and Default are carried into consensus even when the observation is replaced, so they must fit on their own.
+		if _, ddSizeErr := c.validateRequestSize(ctx, lggr, consensusRequestMetaData, &sdk.SimpleConsensusInputs{
+			Descriptors: input.Descriptors,
+			Default:     input.Default,
+		}); ddSizeErr != nil {
+			lggr.Debugw("descriptors and default exceed request size limit, rejecting request", "err", ddSizeErr)
+			return nil, ddSizeErr
 		}
 
 		lggr.Debugw("request size validation failed with user error, sending as error input to consensus",
@@ -668,4 +682,39 @@ func validateSimpleConsensusInput(input *sdk.SimpleConsensusInputs) error {
 	}
 
 	return nil
+}
+
+// maxInputMessageDepth bounds protobuf message nesting of consensus inputs.
+const maxInputMessageDepth = 1000
+
+// exceedsMessageDepth reports whether m, counted as one level, has message nesting deeper than maxDepth.
+func exceedsMessageDepth(m protoreflect.Message, maxDepth int) bool {
+	if maxDepth <= 0 {
+		return true
+	}
+	exceeded := false
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		switch {
+		case fd.IsMap():
+			if fd.MapValue().Message() == nil {
+				return true
+			}
+			v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+				exceeded = exceedsMessageDepth(mv.Message(), maxDepth-1)
+				return !exceeded
+			})
+		case fd.IsList():
+			if fd.Message() == nil {
+				return true
+			}
+			l := v.List()
+			for i := 0; i < l.Len() && !exceeded; i++ {
+				exceeded = exceedsMessageDepth(l.Get(i).Message(), maxDepth-1)
+			}
+		case fd.Message() != nil:
+			exceeded = exceedsMessageDepth(v.Message(), maxDepth-1)
+		}
+		return !exceeded
+	})
+	return exceeded
 }
