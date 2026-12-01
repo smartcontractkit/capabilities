@@ -24,8 +24,9 @@ import (
 var _ OutboundRequestClient = &httpClientProxy{}
 
 const (
-	ClientName    = "HTTPClientProxy"
-	internalError = "internal error"
+	ClientName          = "HTTPClientProxy"
+	internalError       = "internal error"
+	maxIdleConnsPerHost = 32
 )
 
 type OutboundRequestClient interface {
@@ -74,6 +75,13 @@ func disableRedirects(*http.Request, []*http.Request) error {
 }
 
 func NewHTTPClientProxy(cfg ServiceConfig, lggr logger.Logger, validator RequestValidator, metrics *Metrics) (*httpClientProxy, error) {
+	dt, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("could not coerce http.DefaultTransport to *http.Transport")
+	}
+	transport := dt.Clone()
+	transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
+
 	safeConfig := safeurl.
 		GetConfigBuilder().
 		SetAllowedIPs(cfg.HTTPClientConfig.AllowedIPs...).
@@ -83,6 +91,7 @@ func NewHTTPClientProxy(cfg ServiceConfig, lggr logger.Logger, validator Request
 		SetBlockedIPs(cfg.HTTPClientConfig.BlockedIPs...).
 		SetBlockedIPsCIDR(cfg.HTTPClientConfig.BlockedIPsCIDR...).
 		SetCheckRedirect(disableRedirects).
+		SetTransport(transport).
 		Build()
 
 	return &httpClientProxy{
