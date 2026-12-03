@@ -604,8 +604,6 @@ func (rp *reportingPlugin) agreeOnEnableMissingRequestRecovery(aos []attributedO
 		if ob.Observation.EnableMissingRequestRecovery {
 			counter++
 			if counter >= minMatching {
-				rp.logger.Infow("Quorum reached for enabling missing request recovery: recovered requests will be aggregated into this round's outcome",
-					"votes", counter, "required", minMatching)
 				return true
 			}
 		}
