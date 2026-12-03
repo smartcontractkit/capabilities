@@ -304,11 +304,8 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	c.WithTxEvents(txEmitter)
 	c.lggr.Debugw("Created Aptos actions")
 
-	startServices := []interface{ Start(context.Context) error }{c.heightProvider, c.consensusHandler, c.requestPoller, c.oracle}
-	for _, service := range startServices {
-		if err := service.Start(ctx); err != nil {
-			return err
-		}
+	if err := capcommon.StartServices(ctx, c.heightProvider, c.consensusHandler, c.requestPoller, capcommon.OracleService{Oracle: c.oracle}); err != nil {
+		return err
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)

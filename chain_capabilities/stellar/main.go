@@ -260,10 +260,8 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	}
 	c.WithTxEvents(txEmitter)
 
-	for _, service := range []interface{ Start(context.Context) error }{c.requestPoller, c.consensusHandler, c.blocksProvider, c.oracle} {
-		if err = service.Start(ctx); err != nil {
-			return err
-		}
+	if err = capcommon.StartServices(ctx, c.requestPoller, c.consensusHandler, c.blocksProvider, capcommon.OracleService{Oracle: c.oracle}); err != nil {
+		return err
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)

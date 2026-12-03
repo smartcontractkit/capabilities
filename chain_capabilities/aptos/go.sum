@@ -239,8 +239,8 @@ github.com/scylladb/go-reflectx v1.0.1 h1:b917wZM7189pZdlND9PbIJ6NQxfDPfBvUaQ7cj
 github.com/scylladb/go-reflectx v1.0.1/go.mod h1:rWnOfDIRWBGN0miMLIcoPt/Dhi2doCMZqwMCJ3KupFc=
 github.com/shopspring/decimal v1.4.0 h1:bxl37RwXBklmTi0C79JfXCEBD1cqqHt0bbgBAGFp81k=
 github.com/shopspring/decimal v1.4.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
-github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261121032729-38eacf16e76c h1:abEEZ05aRN5qg2mRGRJFy9nvOe0kTCo9oLAYmVyNPVI=
-github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261121032729-38eacf16e76c/go.mod h1:QYwbfoSYG8x9VcNLvZlfudgRpeVO/g+HBcnlhv65lbw=
+github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261201115309-d9988a75ee88 h1:A3MUkyvLcOMZoIZDvuZzZk5GcD1UWPUZvHMJtXuiyMs=
+github.com/smartcontractkit/capabilities/chain_capabilities/common v0.0.0-20261201115309-d9988a75ee88/go.mod h1:uJnplVSNrS9Wuk+LuVu80jo6ij6U5jXsHLaz1LoiEAQ=
 github.com/smartcontractkit/capabilities/libs v0.0.0-20261001142216-b1dea8dbb961 h1:2+0wOWEiYcEm0XlS1HwgH09y/3qZ0zjokTdbExY2VQQ=
 github.com/smartcontractkit/capabilities/libs v0.0.0-20261001142216-b1dea8dbb961/go.mod h1:h4kazMLsDM6CsKl2OnT9AtCHhhRsFptA/OTM7Hkj2GE=
 github.com/smartcontractkit/chain-selectors v1.0.104 h1:/n9pPGM5W/+r1eHoWZv4VwX9LNS1af4+ICyhM8zKRNM=
