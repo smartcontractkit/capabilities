@@ -5,25 +5,6 @@ import "libs/monitoring/execution_context.proto";
 
 option go_package = "github.com/smartcontractkit/capabilities/chain_capabilities/solana;monitoring";
 
-message WriteReportInitiated {
-  WriteReportRequest req = 1;
-  monitoring.ExecutionContext execution_context = 20;
-}
-
-message WriteReportSuccess {
-  WriteReportRequest req = 1;
-  int32 log_count = 2;
-  monitoring.ExecutionContext execution_context = 20;
-}
-
-message WriteReportError {
-  WriteReportRequest req = 1;
-  string summary = 2;
-  string cause = 3;
-  bool isUserError = 4;
-  monitoring.ExecutionContext execution_context = 20;
-}
-
 message WriteReportTxFeeCalculationError {
   WriteReportRequest req = 1;
   string summary = 2;
