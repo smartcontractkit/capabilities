@@ -30,6 +30,7 @@ import (
 	"github.com/smartcontractkit/capabilities/chain_capabilities/aptos/monitoring"
 	capcommon "github.com/smartcontractkit/capabilities/chain_capabilities/common"
 	ts "github.com/smartcontractkit/capabilities/chain_capabilities/common/transmission_schedule"
+	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 	"github.com/smartcontractkit/capabilities/libs/chainconsensus"
 	consmetrics "github.com/smartcontractkit/capabilities/libs/chainconsensus/metrics"
 	"github.com/smartcontractkit/capabilities/libs/chainconsensus/oracle"
@@ -296,13 +297,15 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		c.lggr.Errorw("failed to create Aptos actions", "error", err)
 		return fmt.Errorf("failed to create Aptos actions: %w", err)
 	}
+	txEmitter, err := txevents.NewEmitter(c.lggr, cfg.TxEvents)
+	if err != nil {
+		return err
+	}
+	c.WithTxEvents(txEmitter)
 	c.lggr.Debugw("Created Aptos actions")
 
-	startServices := []interface{ Start(context.Context) error }{c.heightProvider, c.consensusHandler, c.requestPoller, c.oracle}
-	for _, service := range startServices {
-		if err := service.Start(ctx); err != nil {
-			return err
-		}
+	if err := capcommon.StartServices(ctx, c.heightProvider, c.consensusHandler, c.requestPoller, capcommon.OracleService{Oracle: c.oracle}); err != nil {
+		return err
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)
@@ -434,5 +437,6 @@ func (c *capabilityGRPCService) unmarshalConfig(configStr string) (*config.Confi
 		cfg.MaxUnknownRequestsCacheSize = defaultMaxUnknownRequestsCacheSize
 		c.lggr.Infof("MaxUnknownRequestsCacheSize is zero, setting to %d.", cfg.MaxUnknownRequestsCacheSize)
 	}
+
 	return &cfg, nil
 }
