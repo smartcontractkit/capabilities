@@ -162,19 +162,3 @@ func TestAverageRequestTimeout(t *testing.T) {
 		require.Equal(t, 3*time.Second*defaultRequestTimeoutToUnknownTTLMultiplier, got)
 	})
 }
-
-type recordingService struct {
-	name     string
-	startErr error
-	events   *[]string
-}
-
-func (s recordingService) Start(context.Context) error {
-	*s.events = append(*s.events, "start "+s.name)
-	return s.startErr
-}
-
-func (s recordingService) Close() error {
-	*s.events = append(*s.events, "close "+s.name)
-	return nil
-}
