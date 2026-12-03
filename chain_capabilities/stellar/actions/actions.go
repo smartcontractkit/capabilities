@@ -40,6 +40,7 @@ type Stellar struct {
 	types.StellarService
 	handler               chainconsensus.RequestHandler
 	lggr                  logger.SugaredLogger
+	monitoringLggr        logger.Logger // lggr with the chain fields, for the generated server wrapper
 	messageBuilder        *monitoring.MessageBuilder
 	beholderProcessor     beholder.ProtoProcessor
 	chainSelector         uint64
@@ -86,6 +87,7 @@ func NewStellar(
 		StellarService:        service,
 		handler:               handler,
 		lggr:                  logger.Sugared(lggr),
+		monitoringLggr:        logger.With(lggr, messageBuilder.CapabilityLogKVs()...),
 		messageBuilder:        messageBuilder,
 		beholderProcessor:     beholderProcessor,
 		chainSelector:         chainSelector,
@@ -112,8 +114,12 @@ func (s *Stellar) Close() error {
 // generated v2 server wrapper (--with-monitoring). The wrapper emits lifecycle logs and
 // OTel metrics for every RPC; action code should not duplicate that emission.
 func (s *Stellar) MonitoringContext() capmon.MonitoringContext {
+	var lggr logger.Logger = s.lggr
+	if s.monitoringLggr != nil {
+		lggr = s.monitoringLggr
+	}
 	return capmon.MonitoringContext{
-		Logger:            s.lggr,
+		Logger:            lggr,
 		MetricsAttributes: s.messageBuilder.CapabilityMetricsAttributes,
 	}
 }

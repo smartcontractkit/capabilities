@@ -47,6 +47,7 @@ type Solana struct {
 	forwarderClient          CREForwarderClient
 	transmissionInfoProvider TransmissionInfoProvider
 	lggr                     logger.SugaredLogger
+	monitoringLggr           logger.Logger // lggr with the chain fields, for the generated server wrapper
 	chainSelector            uint64
 	txComputeLimit           limits.BoundLimiter[uint32]
 	reportSizeLimit          limits.BoundLimiter[commoncfg.Size]
@@ -91,6 +92,7 @@ func NewSolana(ctx context.Context, cfg *config.Config, s types.SolanaService, m
 		SolanaService:            s,
 		chainSelector:            chainSelector,
 		lggr:                     logger.Sugared(lggr),
+		monitoringLggr:           logger.With(lggr, messageBuilder.CapabilityLogKVs()...),
 		forwarderClient:          client,
 		transmissionInfoProvider: provider,
 		messageBuilder:           messageBuilder,
@@ -448,9 +450,15 @@ func (s *Solana) GetProgramAccounts(
 	return responseAndMetadata, nil
 }
 
+// MonitoringContext exposes the logger and capability-scoped metric labels consumed by the
+// generated v2 server wrapper (--with-monitoring).
 func (s *Solana) MonitoringContext() capmon.MonitoringContext {
+	var lggr logger.Logger = s.lggr
+	if s.monitoringLggr != nil {
+		lggr = s.monitoringLggr
+	}
 	return capmon.MonitoringContext{
-		Logger:            s.lggr,
+		Logger:            lggr,
 		MetricsAttributes: s.messageBuilder.CapabilityMetricsAttributes,
 	}
 }
