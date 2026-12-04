@@ -48,6 +48,23 @@ func (m *MessageBuilder) CapabilityMetricsAttributes() []attribute.KeyValue {
 	}
 }
 
+// CapabilityLogKVs returns the capability-scoped fields added to every lifecycle log line
+// of the generated v2 server wrapper. The wrapper only adds the method and request
+// metadata, so without these a line cannot be filtered by chain. The keys match the
+// metric labels of CapabilityMetricsAttributes.
+func (m *MessageBuilder) CapabilityLogKVs() []any {
+	if m == nil || m.MessageBuilder == nil {
+		return nil
+	}
+	return []any{
+		capmon.LabelChainFamilyName, capmon.ValOrUnknown(m.ChainInfo.FamilyName),
+		capmon.LabelChainID, capmon.ValOrUnknown(m.ChainInfo.ChainID),
+		capmon.LabelNetworkName, capmon.ValOrUnknown(m.ChainInfo.NetworkName),
+		capmon.LabelNetworkNameFull, capmon.ValOrUnknown(m.ChainInfo.NetworkNameFull),
+		capmon.LabelCapabilityID, capmon.ValOrUnknown(m.CapInfo.ID),
+	}
+}
+
 func (m *MessageBuilder) BuildWriteReportTxFeeCalculationError(tc TelemetryContext, req *solanacappb.WriteReportRequest, signature solgo.Signature, cause string) ErrorMessage {
 	summary := "Failed to calculate transaction fee"
 	if !signature.IsZero() {
