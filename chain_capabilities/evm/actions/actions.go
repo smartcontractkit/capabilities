@@ -18,6 +18,7 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	caperrors "github.com/smartcontractkit/chainlink-common/pkg/capabilities/errors"
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm"
+	capmon "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/monitoring"
 	evmservice "github.com/smartcontractkit/chainlink-common/pkg/chains/evm"
 	commoncfg "github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
@@ -150,6 +151,16 @@ func (e *EVM) initLimiters(limitsFactory limits.Factory) (err error) {
 
 func (e *EVM) Close() error {
 	return services.CloseAll(e.readPayloadSizeLimiter, e.logQueryBlockLimit, e.reportSizeLimit, e.txGasLimit, e.featureChainCapabilityHashBasedOCRActiveAt, e.writeReportL1FeeActive, e.writeReportBlockTimestampActive)
+}
+
+// MonitoringContext exposes the logger and capability-scoped metric labels consumed by the
+// generated v2 server wrapper (--with-monitoring), which emits lifecycle logs and OTel
+// metrics for every RPC.
+func (e *EVM) MonitoringContext() capmon.MonitoringContext {
+	return capmon.MonitoringContext{
+		Logger:            e.lggr,
+		MetricsAttributes: e.messageBuilder.CapabilityMetricsAttributes,
+	}
 }
 
 func requestID(meta capabilities.RequestMetadata) string {
