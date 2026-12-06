@@ -53,6 +53,9 @@ type TransmissionInfoProvider interface {
 }
 
 type CREForwarderClient interface {
+	// ExpectedReportInstruction deterministically builds the report instruction for the request (no RPC),
+	// used to verify that an onchain attempt is the transaction this request would have produced.
+	ExpectedReportInstruction(receiver solana.PublicKey, meta []*solcap.AccountMeta, report *sdk.ReportResponse) (*solana.GenericInstruction, error)
 	InvokeOnReport(ctx context.Context, receiver solana.PublicKey, meta []*solcap.AccountMeta, report *sdk.ReportResponse, gasConfig *solcap.ComputeConfig) (*soltypes.SubmitTransactionReply, error)
 }
 
@@ -171,7 +174,7 @@ func (wr *WriteReport) executeWriteReport(
 			return wr.transmissionInfoProvider.GetTransmissionInfo(ctx, transmissionID)
 		})
 	} else {
-		transmissionInfo, prior, err = wr.pollTransmissionInfo(ctx, transmissionID, queuePosition, request.ComputeConfig.GetComputeLimit())
+		transmissionInfo, prior, err = wr.pollTransmissionInfo(ctx, request, transmissionID, queuePosition)
 	}
 
 	if err != nil {
@@ -435,7 +438,8 @@ type failedTransmissionDecision struct {
 }
 
 // assessFailedTransmission decides whether a failed transmission should be retried: retry iff
-// the prior tx's onchain compute unit limit is lower than requested (or missing entirely).
+// the prior tx is not the transaction this request would produce, or its onchain compute unit
+// limit is lower than requested (or missing entirely).
 func (wr *WriteReport) assessFailedTransmission(
 	ctx context.Context,
 	request *solcap.WriteReportRequest,
@@ -447,18 +451,26 @@ func (wr *WriteReport) assessFailedTransmission(
 	requestedComputeLimit := request.ComputeConfig.GetComputeLimit()
 
 	if prior == nil || prior.sig != transmissionInfo.Signature {
-		limit, found, err := wr.fetchTxComputeUnitLimit(ctx, transmissionInfo.Signature)
+		var err error
+		prior, err = wr.fetchPriorTx(ctx, request, transmissionInfo.Signature)
 		if err != nil {
-			wr.lggr.Warnw("Failed to fetch the prior failed transmission tx's compute unit limit, treating the failure as genuine",
+			wr.lggr.Warnw("Failed to fetch the prior failed transmission tx, treating the failure as genuine",
 				"error", err.Error(),
 				"signature", transmissionInfo.Signature.String(),
 				"requestedComputeUnitLimit", requestedComputeLimit,
 			)
 			return failedTransmissionDecision{}
 		}
-		prior = &priorTxLimit{sig: transmissionInfo.Signature, limit: limit, found: found}
 	}
 	priorTxComputeLimit := prior.limit
+
+	if prior.mismatch != "" {
+		wr.lggr.Warnw("Prior failed transmission tx is not the transaction this request would produce - ignoring it and retrying",
+			"signature", transmissionInfo.Signature.String(),
+			"mismatch", prior.mismatch,
+		)
+		return failedTransmissionDecision{retry: true}
+	}
 
 	if !prior.found {
 		wr.lggr.Warnw("Prior transmission tx has no compute unit limit - retrying",
@@ -486,26 +498,58 @@ func (wr *WriteReport) assessFailedTransmission(
 	}
 }
 
-// fetchTxComputeUnitLimit reads a transaction's compute unit limit from chain;
-// found=false means no SetComputeUnitLimit instruction.
-func (wr *WriteReport) fetchTxComputeUnitLimit(ctx context.Context, sig solana.Signature) (limit uint32, found bool, err error) {
+// fetchPriorTx loads a failed attempt from chain and checks that it is the transaction this request
+// would have produced; the result's mismatch is non-empty when it is not. The compute unit limit is
+// only meaningful (found) when it matches.
+func (wr *WriteReport) fetchPriorTx(ctx context.Context, request *solcap.WriteReportRequest, sig solana.Signature) (*priorTxLimit, error) {
 	reply, err := capcommon.WithQuickRetry(ctx, wr.lggr, func(ctx context.Context) (*soltypes.GetTransactionReply, error) {
 		return wr.GetTransaction(ctx, soltypes.GetTransactionRequest{Signature: soltypes.Signature(sig)})
 	})
 	if err != nil {
-		return 0, false, fmt.Errorf("failed to get transaction: %w", err)
+		return nil, fmt.Errorf("failed to get transaction: %w", err)
 	}
 	if reply == nil || reply.Transaction == nil || reply.Transaction.AsParsedTransaction == nil {
-		return 0, false, errors.New("transaction response is missing the parsed transaction")
+		return nil, errors.New("transaction response is missing the parsed transaction")
 	}
-	return computeUnitLimitFromMessage(reply.Transaction.AsParsedTransaction.Message)
+	msg := reply.Transaction.AsParsedTransaction.Message
+
+	if len(request.Receiver) != solana.PublicKeyLength {
+		return nil, fmt.Errorf("invalid receiver length %d", len(request.Receiver))
+	}
+	expected, err := wr.forwarderClient.ExpectedReportInstruction(solana.PublicKey(request.Receiver), request.GetRemainingAccounts(), request.GetReport())
+	if err != nil {
+		return nil, fmt.Errorf("failed to build expected report instruction: %w", err)
+	}
+	var loaded soltypes.LoadedAddresses
+	if reply.Meta != nil {
+		loaded = reply.Meta.LoadedAddresses
+	}
+	if mismatchErr := verifyPriorTxMatchesExpected(msg, loaded, expected); mismatchErr != nil {
+		return &priorTxLimit{sig: sig, mismatch: mismatchErr.Error()}, nil
+	}
+
+	if reply.Version >= firstVersionWithInlineConfig {
+		// ComputeBudget instructions are no-ops in such transactions, so only the inline
+		// transaction config counts. An unset limit means 0 compute units in v1.
+		limit := uint32(0)
+		if cfg := msg.TransactionConfig.ComputeUnitLimit; cfg != nil {
+			limit = min(*cfg, computebudget.MAX_COMPUTE_UNIT_LIMIT)
+		}
+		return &priorTxLimit{sig: sig, limit: limit, found: true}, nil
+	}
+	limit, found, err := computeUnitLimitFromMessage(msg)
+	if err != nil {
+		return nil, err
+	}
+	return &priorTxLimit{sig: sig, limit: limit, found: found}, nil
 }
 
-// priorTxLimit is a failed attempt's fetched compute limit.
+// priorTxLimit is a failed attempt's verification result and compute limit.
 type priorTxLimit struct {
-	sig   solana.Signature
-	limit uint32
-	found bool
+	sig      solana.Signature
+	limit    uint32
+	found    bool
+	mismatch string // non-empty when the attempt is not the transaction this request would produce
 }
 
 // computeUnitLimitFromMessage returns the tx's SetComputeUnitLimit value clamped to the
@@ -533,12 +577,15 @@ func computeUnitLimitFromMessage(msg soltypes.Message) (uint32, bool, error) {
 }
 
 // pollTransmissionInfo waits for the node's transmission slot then returns the current state.
-// If another node transmits successfully or fails (F+1 times) before our slot, returns early.
+// If another node transmits successfully before our slot, returns early. A failed attempt ends the wait
+// only if it is verifiably the transaction this request would produce (see verifyPriorTxMatchesExpected)
+// and carried a sufficient compute unit limit; anything else is ignored, since anyone can send a
+// crafted failing transaction for a known report.
 func (wr *WriteReport) pollTransmissionInfo(
 	ctx context.Context,
+	request *solcap.WriteReportRequest,
 	transmissionID [32]byte,
 	queuePosition int,
-	requestedComputeLimit uint32,
 ) (lastValid TransmissionInfo, prior *priorTxLimit, err error) {
 	delay := time.Duration(queuePosition) * wr.transmissionScheduler.DeltaStage
 	wr.lggr.Infow("Polling until slot or state change", "delay", delay, "deltaStage", wr.transmissionScheduler.DeltaStage)
@@ -567,14 +614,14 @@ func (wr *WriteReport) pollTransmissionInfo(
 				// If the failed attempt had a sufficient compute limit, failure is on the user's side - return signature to workflow
 				// Otherwise, wait for success or our turn.
 				// If the first tx fails due to a low limit and the following tx fails on the user's side, we accept increased latency to reduce code complexity.
-				if prior == nil {
-					limit, found, fetchErr := wr.fetchTxComputeUnitLimit(ctx, lastValid.Signature)
+				if prior == nil || prior.sig != lastValid.Signature {
+					fetched, fetchErr := wr.fetchPriorTx(ctx, request, lastValid.Signature)
 					if fetchErr != nil {
-						wr.lggr.Debugw("Failed to fetch the prior failed transmission tx's compute unit limit during polling", "error", fetchErr, "signature", lastValid.Signature.String())
+						wr.lggr.Debugw("Failed to fetch the prior failed transmission tx during polling", "error", fetchErr, "signature", lastValid.Signature.String())
 						return lastValid, nil, nil
 					}
-					prior = &priorTxLimit{sig: lastValid.Signature, limit: limit, found: found}
-					if found && limit >= requestedComputeLimit {
+					prior = fetched
+					if prior.mismatch == "" && prior.found && prior.limit >= request.ComputeConfig.GetComputeLimit() {
 						return lastValid, prior, nil
 					}
 				}

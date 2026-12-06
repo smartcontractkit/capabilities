@@ -46,21 +46,19 @@ func newForwarderClient(solService types.SolanaService, lggr logger.Logger, forw
 	}
 }
 
-func (fc *forwarderClient) InvokeOnReport(ctx context.Context, receiver solana.PublicKey, meta []*solcap.AccountMeta,
-	report *sdk.ReportResponse, gasConfig *solcap.ComputeConfig) (*soltypes.SubmitTransactionReply, error) {
+func (fc *forwarderClient) ExpectedReportInstruction(receiver solana.PublicKey, meta []*solcap.AccountMeta, report *sdk.ReportResponse) (*solana.GenericInstruction, error) {
 	reportMetadata, _, err := ocr3types.Decode(report.RawReport)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode report metadata: %w", err)
 	}
-
-	var configPDA solana.PublicKey
-	configPDA, err = capcommon.WithQuickRetry(ctx, fc.lggr, func(ctx context.Context) (solana.PublicKey, error) {
-		return fc.getOracleConfigPDA(ctx, reportMetadata.DONID, reportMetadata.DONConfigVersion)
-	})
+	configPDA, err := getConfigPDA(fc.forwarderState, reportMetadata.DONID, reportMetadata.DONConfigVersion, fc.forwarderProgramID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get oracle config PDA: %w", err)
+		return nil, fmt.Errorf("failed to calculate oracle config PDA: %w", err)
 	}
+	return fc.buildReportInstruction(configPDA, receiver, meta, report)
+}
 
+func (fc *forwarderClient) buildReportInstruction(configPDA, receiver solana.PublicKey, meta []*solcap.AccountMeta, report *sdk.ReportResponse) (*solana.GenericInstruction, error) {
 	transmisisonID, err := extractTransmissionID(receiver, report)
 	if err != nil {
 		return nil, fmt.Errorf("failed to extract transmissionID: %w", err)
@@ -98,12 +96,35 @@ func (fc *forwarderClient) InvokeOnReport(ctx context.Context, receiver solana.P
 	if convErr != nil {
 		return nil, fmt.Errorf("invalid remaining account metas: %w", convErr)
 	}
+	if len(converted) < 2 {
+		return nil, fmt.Errorf("expected at least 2 account metas (forwarder state and authority), got %d", len(converted))
+	}
 	genericIX, ok := ix.(*solana.GenericInstruction)
 	if !ok {
 		return nil, fmt.Errorf("expected *solana.GenericInstruction from NewReportInstruction, got %T", ix)
 	}
-	for _, acc := range converted[2:] {
-		genericIX.AccountValues = append(genericIX.AccountValues, acc)
+	genericIX.AccountValues = append(genericIX.AccountValues, converted[2:]...)
+	return genericIX, nil
+}
+
+func (fc *forwarderClient) InvokeOnReport(ctx context.Context, receiver solana.PublicKey, meta []*solcap.AccountMeta,
+	report *sdk.ReportResponse, gasConfig *solcap.ComputeConfig) (*soltypes.SubmitTransactionReply, error) {
+	reportMetadata, _, err := ocr3types.Decode(report.RawReport)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode report metadata: %w", err)
+	}
+
+	var configPDA solana.PublicKey
+	configPDA, err = capcommon.WithQuickRetry(ctx, fc.lggr, func(ctx context.Context) (solana.PublicKey, error) {
+		return fc.getOracleConfigPDA(ctx, reportMetadata.DONID, reportMetadata.DONConfigVersion)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get oracle config PDA: %w", err)
+	}
+
+	ix, err := fc.buildReportInstruction(configPDA, receiver, meta, report)
+	if err != nil {
+		return nil, err
 	}
 
 	// Encode as a v1 (SIMD-0385) transaction. The node's SubmitTransaction routes v1 encodings
