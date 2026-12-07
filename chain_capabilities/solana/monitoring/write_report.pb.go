@@ -22,194 +22,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type WriteReportInitiated struct {
-	state            protoimpl.MessageState       `protogen:"open.v1"`
-	Req              *WriteReportRequest          `protobuf:"bytes,1,opt,name=req,proto3" json:"req,omitempty"`
-	ExecutionContext *monitoring.ExecutionContext `protobuf:"bytes,20,opt,name=execution_context,json=executionContext,proto3" json:"execution_context,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
-}
-
-func (x *WriteReportInitiated) Reset() {
-	*x = WriteReportInitiated{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WriteReportInitiated) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WriteReportInitiated) ProtoMessage() {}
-
-func (x *WriteReportInitiated) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WriteReportInitiated.ProtoReflect.Descriptor instead.
-func (*WriteReportInitiated) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *WriteReportInitiated) GetReq() *WriteReportRequest {
-	if x != nil {
-		return x.Req
-	}
-	return nil
-}
-
-func (x *WriteReportInitiated) GetExecutionContext() *monitoring.ExecutionContext {
-	if x != nil {
-		return x.ExecutionContext
-	}
-	return nil
-}
-
-type WriteReportSuccess struct {
-	state            protoimpl.MessageState       `protogen:"open.v1"`
-	Req              *WriteReportRequest          `protobuf:"bytes,1,opt,name=req,proto3" json:"req,omitempty"`
-	LogCount         int32                        `protobuf:"varint,2,opt,name=log_count,json=logCount,proto3" json:"log_count,omitempty"`
-	ExecutionContext *monitoring.ExecutionContext `protobuf:"bytes,20,opt,name=execution_context,json=executionContext,proto3" json:"execution_context,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
-}
-
-func (x *WriteReportSuccess) Reset() {
-	*x = WriteReportSuccess{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WriteReportSuccess) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WriteReportSuccess) ProtoMessage() {}
-
-func (x *WriteReportSuccess) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WriteReportSuccess.ProtoReflect.Descriptor instead.
-func (*WriteReportSuccess) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *WriteReportSuccess) GetReq() *WriteReportRequest {
-	if x != nil {
-		return x.Req
-	}
-	return nil
-}
-
-func (x *WriteReportSuccess) GetLogCount() int32 {
-	if x != nil {
-		return x.LogCount
-	}
-	return 0
-}
-
-func (x *WriteReportSuccess) GetExecutionContext() *monitoring.ExecutionContext {
-	if x != nil {
-		return x.ExecutionContext
-	}
-	return nil
-}
-
-type WriteReportError struct {
-	state            protoimpl.MessageState       `protogen:"open.v1"`
-	Req              *WriteReportRequest          `protobuf:"bytes,1,opt,name=req,proto3" json:"req,omitempty"`
-	Summary          string                       `protobuf:"bytes,2,opt,name=summary,proto3" json:"summary,omitempty"`
-	Cause            string                       `protobuf:"bytes,3,opt,name=cause,proto3" json:"cause,omitempty"`
-	IsUserError      bool                         `protobuf:"varint,4,opt,name=isUserError,proto3" json:"isUserError,omitempty"`
-	ExecutionContext *monitoring.ExecutionContext `protobuf:"bytes,20,opt,name=execution_context,json=executionContext,proto3" json:"execution_context,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
-}
-
-func (x *WriteReportError) Reset() {
-	*x = WriteReportError{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WriteReportError) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WriteReportError) ProtoMessage() {}
-
-func (x *WriteReportError) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WriteReportError.ProtoReflect.Descriptor instead.
-func (*WriteReportError) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *WriteReportError) GetReq() *WriteReportRequest {
-	if x != nil {
-		return x.Req
-	}
-	return nil
-}
-
-func (x *WriteReportError) GetSummary() string {
-	if x != nil {
-		return x.Summary
-	}
-	return ""
-}
-
-func (x *WriteReportError) GetCause() string {
-	if x != nil {
-		return x.Cause
-	}
-	return ""
-}
-
-func (x *WriteReportError) GetIsUserError() bool {
-	if x != nil {
-		return x.IsUserError
-	}
-	return false
-}
-
-func (x *WriteReportError) GetExecutionContext() *monitoring.ExecutionContext {
-	if x != nil {
-		return x.ExecutionContext
-	}
-	return nil
-}
-
 type WriteReportTxFeeCalculationError struct {
 	state            protoimpl.MessageState       `protogen:"open.v1"`
 	Req              *WriteReportRequest          `protobuf:"bytes,1,opt,name=req,proto3" json:"req,omitempty"`
@@ -223,7 +35,7 @@ type WriteReportTxFeeCalculationError struct {
 
 func (x *WriteReportTxFeeCalculationError) Reset() {
 	*x = WriteReportTxFeeCalculationError{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[3]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -235,7 +47,7 @@ func (x *WriteReportTxFeeCalculationError) String() string {
 func (*WriteReportTxFeeCalculationError) ProtoMessage() {}
 
 func (x *WriteReportTxFeeCalculationError) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[3]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -248,7 +60,7 @@ func (x *WriteReportTxFeeCalculationError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteReportTxFeeCalculationError.ProtoReflect.Descriptor instead.
 func (*WriteReportTxFeeCalculationError) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{3}
+	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *WriteReportTxFeeCalculationError) GetReq() *WriteReportRequest {
@@ -300,7 +112,7 @@ type WriteReportComputeLimitMismatch struct {
 
 func (x *WriteReportComputeLimitMismatch) Reset() {
 	*x = WriteReportComputeLimitMismatch{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[4]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -312,7 +124,7 @@ func (x *WriteReportComputeLimitMismatch) String() string {
 func (*WriteReportComputeLimitMismatch) ProtoMessage() {}
 
 func (x *WriteReportComputeLimitMismatch) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[4]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -325,7 +137,7 @@ func (x *WriteReportComputeLimitMismatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteReportComputeLimitMismatch.ProtoReflect.Descriptor instead.
 func (*WriteReportComputeLimitMismatch) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{4}
+	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *WriteReportComputeLimitMismatch) GetReq() *WriteReportRequest {
@@ -375,7 +187,7 @@ type WriteReportRequest struct {
 
 func (x *WriteReportRequest) Reset() {
 	*x = WriteReportRequest{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[5]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -387,7 +199,7 @@ func (x *WriteReportRequest) String() string {
 func (*WriteReportRequest) ProtoMessage() {}
 
 func (x *WriteReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[5]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -400,7 +212,7 @@ func (x *WriteReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteReportRequest.ProtoReflect.Descriptor instead.
 func (*WriteReportRequest) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{5}
+	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *WriteReportRequest) GetRemainingAccounts() []*AccountMeta {
@@ -442,7 +254,7 @@ type AccountMeta struct {
 
 func (x *AccountMeta) Reset() {
 	*x = AccountMeta{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[6]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +266,7 @@ func (x *AccountMeta) String() string {
 func (*AccountMeta) ProtoMessage() {}
 
 func (x *AccountMeta) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[6]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +279,7 @@ func (x *AccountMeta) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccountMeta.ProtoReflect.Descriptor instead.
 func (*AccountMeta) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{6}
+	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *AccountMeta) GetPublicKey() []byte {
@@ -497,7 +309,7 @@ type ReportResponse struct {
 
 func (x *ReportResponse) Reset() {
 	*x = ReportResponse{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[7]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -509,7 +321,7 @@ func (x *ReportResponse) String() string {
 func (*ReportResponse) ProtoMessage() {}
 
 func (x *ReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[7]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -522,7 +334,7 @@ func (x *ReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportResponse.ProtoReflect.Descriptor instead.
 func (*ReportResponse) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{7}
+	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ReportResponse) GetConfigDigest() []byte {
@@ -570,7 +382,7 @@ type ComputeConfig struct {
 
 func (x *ComputeConfig) Reset() {
 	*x = ComputeConfig{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[8]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -582,7 +394,7 @@ func (x *ComputeConfig) String() string {
 func (*ComputeConfig) ProtoMessage() {}
 
 func (x *ComputeConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[8]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -595,7 +407,7 @@ func (x *ComputeConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComputeConfig.ProtoReflect.Descriptor instead.
 func (*ComputeConfig) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{8}
+	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ComputeConfig) GetComputeLimit() uint32 {
@@ -622,7 +434,7 @@ type AttributedSignature struct {
 
 func (x *AttributedSignature) Reset() {
 	*x = AttributedSignature{}
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[9]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -634,7 +446,7 @@ func (x *AttributedSignature) String() string {
 func (*AttributedSignature) ProtoMessage() {}
 
 func (x *AttributedSignature) ProtoReflect() protoreflect.Message {
-	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[9]
+	mi := &file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -647,7 +459,7 @@ func (x *AttributedSignature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttributedSignature.ProtoReflect.Descriptor instead.
 func (*AttributedSignature) Descriptor() ([]byte, []int) {
-	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{9}
+	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *AttributedSignature) GetSignature() []byte {
@@ -668,20 +480,7 @@ var File_chain_capabilities_solana_monitoring_write_report_proto protoreflect.Fi
 
 const file_chain_capabilities_solana_monitoring_write_report_proto_rawDesc = "" +
 	"\n" +
-	"7chain_capabilities/solana/monitoring/write_report.proto\x12\x19chain_capabilities.solana\x1a'libs/monitoring/execution_context.proto\"\xa2\x01\n" +
-	"\x14WriteReportInitiated\x12?\n" +
-	"\x03req\x18\x01 \x01(\v2-.chain_capabilities.solana.WriteReportRequestR\x03req\x12I\n" +
-	"\x11execution_context\x18\x14 \x01(\v2\x1c.monitoring.ExecutionContextR\x10executionContext\"\xbd\x01\n" +
-	"\x12WriteReportSuccess\x12?\n" +
-	"\x03req\x18\x01 \x01(\v2-.chain_capabilities.solana.WriteReportRequestR\x03req\x12\x1b\n" +
-	"\tlog_count\x18\x02 \x01(\x05R\blogCount\x12I\n" +
-	"\x11execution_context\x18\x14 \x01(\v2\x1c.monitoring.ExecutionContextR\x10executionContext\"\xf0\x01\n" +
-	"\x10WriteReportError\x12?\n" +
-	"\x03req\x18\x01 \x01(\v2-.chain_capabilities.solana.WriteReportRequestR\x03req\x12\x18\n" +
-	"\asummary\x18\x02 \x01(\tR\asummary\x12\x14\n" +
-	"\x05cause\x18\x03 \x01(\tR\x05cause\x12 \n" +
-	"\visUserError\x18\x04 \x01(\bR\visUserError\x12I\n" +
-	"\x11execution_context\x18\x14 \x01(\v2\x1c.monitoring.ExecutionContextR\x10executionContext\"\xfc\x01\n" +
+	"7chain_capabilities/solana/monitoring/write_report.proto\x12\x19chain_capabilities.solana\x1a'libs/monitoring/execution_context.proto\"\xfc\x01\n" +
 	" WriteReportTxFeeCalculationError\x12?\n" +
 	"\x03req\x18\x01 \x01(\v2-.chain_capabilities.solana.WriteReportRequestR\x03req\x12\x18\n" +
 	"\asummary\x18\x02 \x01(\tR\asummary\x12\x14\n" +
@@ -731,40 +530,31 @@ func file_chain_capabilities_solana_monitoring_write_report_proto_rawDescGZIP() 
 	return file_chain_capabilities_solana_monitoring_write_report_proto_rawDescData
 }
 
-var file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_chain_capabilities_solana_monitoring_write_report_proto_goTypes = []any{
-	(*WriteReportInitiated)(nil),             // 0: chain_capabilities.solana.WriteReportInitiated
-	(*WriteReportSuccess)(nil),               // 1: chain_capabilities.solana.WriteReportSuccess
-	(*WriteReportError)(nil),                 // 2: chain_capabilities.solana.WriteReportError
-	(*WriteReportTxFeeCalculationError)(nil), // 3: chain_capabilities.solana.WriteReportTxFeeCalculationError
-	(*WriteReportComputeLimitMismatch)(nil),  // 4: chain_capabilities.solana.WriteReportComputeLimitMismatch
-	(*WriteReportRequest)(nil),               // 5: chain_capabilities.solana.WriteReportRequest
-	(*AccountMeta)(nil),                      // 6: chain_capabilities.solana.AccountMeta
-	(*ReportResponse)(nil),                   // 7: chain_capabilities.solana.ReportResponse
-	(*ComputeConfig)(nil),                    // 8: chain_capabilities.solana.ComputeConfig
-	(*AttributedSignature)(nil),              // 9: chain_capabilities.solana.AttributedSignature
-	(*monitoring.ExecutionContext)(nil),      // 10: monitoring.ExecutionContext
+	(*WriteReportTxFeeCalculationError)(nil), // 0: chain_capabilities.solana.WriteReportTxFeeCalculationError
+	(*WriteReportComputeLimitMismatch)(nil),  // 1: chain_capabilities.solana.WriteReportComputeLimitMismatch
+	(*WriteReportRequest)(nil),               // 2: chain_capabilities.solana.WriteReportRequest
+	(*AccountMeta)(nil),                      // 3: chain_capabilities.solana.AccountMeta
+	(*ReportResponse)(nil),                   // 4: chain_capabilities.solana.ReportResponse
+	(*ComputeConfig)(nil),                    // 5: chain_capabilities.solana.ComputeConfig
+	(*AttributedSignature)(nil),              // 6: chain_capabilities.solana.AttributedSignature
+	(*monitoring.ExecutionContext)(nil),      // 7: monitoring.ExecutionContext
 }
 var file_chain_capabilities_solana_monitoring_write_report_proto_depIdxs = []int32{
-	5,  // 0: chain_capabilities.solana.WriteReportInitiated.req:type_name -> chain_capabilities.solana.WriteReportRequest
-	10, // 1: chain_capabilities.solana.WriteReportInitiated.execution_context:type_name -> monitoring.ExecutionContext
-	5,  // 2: chain_capabilities.solana.WriteReportSuccess.req:type_name -> chain_capabilities.solana.WriteReportRequest
-	10, // 3: chain_capabilities.solana.WriteReportSuccess.execution_context:type_name -> monitoring.ExecutionContext
-	5,  // 4: chain_capabilities.solana.WriteReportError.req:type_name -> chain_capabilities.solana.WriteReportRequest
-	10, // 5: chain_capabilities.solana.WriteReportError.execution_context:type_name -> monitoring.ExecutionContext
-	5,  // 6: chain_capabilities.solana.WriteReportTxFeeCalculationError.req:type_name -> chain_capabilities.solana.WriteReportRequest
-	10, // 7: chain_capabilities.solana.WriteReportTxFeeCalculationError.execution_context:type_name -> monitoring.ExecutionContext
-	5,  // 8: chain_capabilities.solana.WriteReportComputeLimitMismatch.req:type_name -> chain_capabilities.solana.WriteReportRequest
-	10, // 9: chain_capabilities.solana.WriteReportComputeLimitMismatch.execution_context:type_name -> monitoring.ExecutionContext
-	6,  // 10: chain_capabilities.solana.WriteReportRequest.remaining_accounts:type_name -> chain_capabilities.solana.AccountMeta
-	8,  // 11: chain_capabilities.solana.WriteReportRequest.compute_config:type_name -> chain_capabilities.solana.ComputeConfig
-	7,  // 12: chain_capabilities.solana.WriteReportRequest.report:type_name -> chain_capabilities.solana.ReportResponse
-	9,  // 13: chain_capabilities.solana.ReportResponse.sigs:type_name -> chain_capabilities.solana.AttributedSignature
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	2, // 0: chain_capabilities.solana.WriteReportTxFeeCalculationError.req:type_name -> chain_capabilities.solana.WriteReportRequest
+	7, // 1: chain_capabilities.solana.WriteReportTxFeeCalculationError.execution_context:type_name -> monitoring.ExecutionContext
+	2, // 2: chain_capabilities.solana.WriteReportComputeLimitMismatch.req:type_name -> chain_capabilities.solana.WriteReportRequest
+	7, // 3: chain_capabilities.solana.WriteReportComputeLimitMismatch.execution_context:type_name -> monitoring.ExecutionContext
+	3, // 4: chain_capabilities.solana.WriteReportRequest.remaining_accounts:type_name -> chain_capabilities.solana.AccountMeta
+	5, // 5: chain_capabilities.solana.WriteReportRequest.compute_config:type_name -> chain_capabilities.solana.ComputeConfig
+	4, // 6: chain_capabilities.solana.WriteReportRequest.report:type_name -> chain_capabilities.solana.ReportResponse
+	6, // 7: chain_capabilities.solana.ReportResponse.sigs:type_name -> chain_capabilities.solana.AttributedSignature
+	8, // [8:8] is the sub-list for method output_type
+	8, // [8:8] is the sub-list for method input_type
+	8, // [8:8] is the sub-list for extension type_name
+	8, // [8:8] is the sub-list for extension extendee
+	0, // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_chain_capabilities_solana_monitoring_write_report_proto_init() }
@@ -772,14 +562,14 @@ func file_chain_capabilities_solana_monitoring_write_report_proto_init() {
 	if File_chain_capabilities_solana_monitoring_write_report_proto != nil {
 		return
 	}
-	file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[5].OneofWrappers = []any{}
+	file_chain_capabilities_solana_monitoring_write_report_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_chain_capabilities_solana_monitoring_write_report_proto_rawDesc), len(file_chain_capabilities_solana_monitoring_write_report_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

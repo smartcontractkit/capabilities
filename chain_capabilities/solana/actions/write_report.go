@@ -87,11 +87,9 @@ func (s *Solana) WriteReport(
 	ctx = metadata.ContextWithCRE(ctx)
 
 	telemetryContext := monitoring.TelemetryContext{TsStart: time.Now().UnixMilli(), RequestMetadata: metadata}
-	monitoring.EmitInitiated(ctx, s.lggr, s.beholderProcessor, s.messageBuilder.BuildWriteReportInitiated(telemetryContext, input))
 	// 1. Validate inputs
 	err := s.validateInputsAndReportMetadata(ctx, metadata, input)
 	if err != nil {
-		monitoring.LogAndEmitError(ctx, s.lggr, s.beholderProcessor, s.messageBuilder.BuildWriteReportError(telemetryContext, input, "Failed to WriteReport, user error due to invalid request", err.Error(), true))
 		// Since we check if the receiver is executable during inputs validation, it's possible we failed the rpc call to get receiver's account info
 		if !errors.Is(err, ErrRPC) {
 			return nil, NewUserError(err)
@@ -102,13 +100,9 @@ func (s *Solana) WriteReport(
 
 	report, billingMetadata, err := s.executeWriteReport(ctx, input, metadata, telemetryContext)
 	if err != nil {
-		isUserError := s.isUserErrorWriteReport(err)
-		monitoring.LogAndEmitError(ctx, s.lggr, s.beholderProcessor,
-			s.messageBuilder.BuildWriteReportError(telemetryContext, input, "Failed to WriteReport while checking if the report exists or trying to publish on chain", err.Error(), isUserError))
-		return nil, GetError(err, isUserError)
+		return nil, GetError(err, s.isUserErrorWriteReport(err))
 	}
 
-	monitoring.LogAndEmitSuccess(ctx, "Successfully WriteReport execution", s.lggr, s.beholderProcessor, s.messageBuilder.BuildWriteReportSuccess(telemetryContext, input))
 	responseAndMetadata := capabilities.ResponseAndMetadata[*solcap.WriteReportReply]{
 		Response:         report,
 		ResponseMetadata: billingMetadata,

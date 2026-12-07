@@ -35,6 +35,7 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	evmcappb "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm"
 	evmcapserver "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm/server"
+	capmon "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/monitoring"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
 	"github.com/smartcontractkit/chainlink-common/pkg/resourcemanager"
@@ -89,7 +90,7 @@ func main() {
 			limitsFactory: s.LimitsFactory,
 			meteringCfg:   s.MeteringConfig(),
 		})
-	}, loop.WithOtelViews(append(consMetrics.MetricViews(), monitoring.MetricViews()...)))
+	}, loop.WithOtelViews(append(append(consMetrics.MetricViews(), monitoring.MetricViews()...), capmon.MetricViews()...)))
 }
 
 func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies core.StandardCapabilitiesDependencies) error {

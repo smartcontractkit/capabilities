@@ -194,12 +194,6 @@ func (r *LogTriggerEventDroppedError) MetricAttributes() []attribute.KeyValue {
 	return r.ExecutionContext.MetricsAttributes()
 }
 
-func (m *MessageBuilder) BuildWriteReportInitiated(tc TelemetryContext, req *solanacappb.WriteReportRequest) *WriteReportInitiated {
-	return &WriteReportInitiated{
-		Req:              convertWriteReportRequest(req),
-		ExecutionContext: m.BuildExecutionContext(tc)}
-}
-
 func convertWriteReportRequest(req *solanacappb.WriteReportRequest) *WriteReportRequest {
 	if req == nil {
 		return nil
@@ -248,21 +242,4 @@ func convertAttributedSignature(attributedSignatures []*sdkpb.AttributedSignatur
 		})
 	}
 	return convertedSignatures
-}
-
-func (m *MessageBuilder) BuildWriteReportSuccess(tc TelemetryContext, req *solanacappb.WriteReportRequest) *WriteReportSuccess {
-	return &WriteReportSuccess{
-		Req:              convertWriteReportRequest(req),
-		ExecutionContext: m.BuildExecutionContext(tc),
-	}
-}
-
-func (m *MessageBuilder) BuildWriteReportError(tc TelemetryContext, req *solanacappb.WriteReportRequest, summary, cause string, isUserError bool) ErrorMessage {
-	return &WriteReportError{
-		Req:              convertWriteReportRequest(req),
-		ExecutionContext: m.BuildExecutionContext(tc),
-		Summary:          summary,
-		Cause:            cause,
-		IsUserError:      isUserError,
-	}
 }
