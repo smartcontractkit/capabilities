@@ -136,6 +136,11 @@ func (fc *forwarderClient) InvokeOnReport(ctx context.Context, receiver solana.P
 		solana.TransactionMessageVersion(solana.MessageVersionV1),
 	)
 	if err != nil {
+		// Sanitizer failures (e.g. too many addresses for a V1 message) are caused by the
+		// caller-supplied account metas, so surface them as user errors.
+		if solana.IsSanitizeError(err) {
+			return nil, fmt.Errorf("%s failed to create report transaction: %w", capcommon.UserError, err)
+		}
 		return nil, fmt.Errorf("failed to create report transaction: %w", err)
 	}
 
