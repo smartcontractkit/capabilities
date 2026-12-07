@@ -553,8 +553,9 @@ type priorTxLimit struct {
 }
 
 // computeUnitLimitFromMessage returns the tx's SetComputeUnitLimit value clamped to the
-// runtime cap, or found=false when absent. For v1 transactions the node's GetTransaction
-// conversion attaches that instruction from the inline TransactionConfig.
+// runtime cap, or found=false when absent. Only valid for legacy/v0 transactions: for v1 the
+// node's GetTransaction conversion copies the inline TransactionConfig into the Message and
+// ComputeBudget instructions are no-ops, so callers must read the inline config instead.
 func computeUnitLimitFromMessage(msg soltypes.Message) (uint32, bool, error) {
 	for _, ix := range msg.Instructions {
 		// Program ids cannot come from address lookup tables; static keys suffice.

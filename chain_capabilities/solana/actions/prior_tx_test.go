@@ -226,6 +226,34 @@ func TestAssessFailedTransmission_PriorTxVerification(t *testing.T) {
 	})
 }
 
+// A v1 message carries its limit only in the inline TransactionConfig; there is no ComputeBudget
+// instruction, so the legacy scan finds nothing and fetchPriorTx must read the inline value.
+func TestFetchPriorTx_V1InlineLimitWithoutComputeBudgetIx(t *testing.T) {
+	t.Parallel()
+
+	inline := uint32(321_000)
+	reply := txReplyForInstruction(testExpectedReportIx(), nil)
+	reply.Version = firstVersionWithInlineConfig
+	reply.Transaction.AsParsedTransaction.Message.TransactionConfig = soltypes.TransactionConfig{ComputeUnitLimit: &inline}
+
+	_, found, err := computeUnitLimitFromMessage(replyMessage(reply))
+	require.NoError(t, err)
+	require.False(t, found, "no ComputeBudget instruction is present")
+
+	svc := mocks.NewSolanaService(t)
+	svc.On("GetTransaction", mock.Anything, mock.Anything).Return(reply, nil)
+	fwd := NewCREForwarderClient_mock(t)
+	fwd.On("ExpectedReportInstruction", mock.Anything, mock.Anything, mock.Anything).Return(testExpectedReportIx(), nil)
+	wr := &WriteReport{SolanaService: mocks.WrapSolanaService(svc), forwarderClient: fwd, lggr: logger.Test(t)}
+
+	request := &solcap.WriteReportRequest{Receiver: testReceiver[:]}
+	prior, err := wr.fetchPriorTx(t.Context(), request, solana.Signature{1})
+	require.NoError(t, err)
+	require.Empty(t, prior.mismatch)
+	require.True(t, prior.found)
+	require.Equal(t, inline, prior.limit)
+}
+
 func TestPollTransmissionInfo_ForeignFailureDoesNotEndWait(t *testing.T) {
 	t.Parallel()
 

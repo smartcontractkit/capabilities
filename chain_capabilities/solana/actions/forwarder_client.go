@@ -127,8 +127,8 @@ func (fc *forwarderClient) InvokeOnReport(ctx context.Context, receiver solana.P
 		return nil, err
 	}
 
-	// Encode as a v1 (SIMD-0385) transaction. The node's SubmitTransaction routes v1 encodings
-	// to EnqueueV1, which sets the inline compute budget. The blockhash is filled in later.
+	// Encode as a v1 (SIMD-0385) transaction. The node's Enqueue validates v1 transactions inline
+	// and applies the inline compute budget. The blockhash is filled in later.
 	tx, err := solana.NewTransaction(
 		[]solana.Instruction{ix},
 		solana.Hash{},

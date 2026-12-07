@@ -12,7 +12,7 @@ require (
 	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261203174827-6779d21f2d45
 	github.com/smartcontractkit/chainlink-framework/multinode v0.0.0-20260814143946-b5a88c16af02
 	github.com/smartcontractkit/chainlink-protos/cre/go v0.0.0-20261118180951-353e61fe935a
-	github.com/smartcontractkit/chainlink-solana v1.3.1-0.20261104162848-c4963b1a9727
+	github.com/smartcontractkit/chainlink-solana v1.3.1-0.20261207120922-9987cba6fd8c
 	github.com/smartcontractkit/chainlink-solana/contracts v0.0.0-20260803170030-90043607d911
 	github.com/smartcontractkit/libocr v0.0.0-20260810200708-618b5bf7f342
 	github.com/stretchr/testify v1.12.1

@@ -648,8 +648,8 @@ github.com/smartcontractkit/chainlink-protos/metering/go v0.0.0-20260710151514-2
 github.com/smartcontractkit/chainlink-protos/metering/go v0.0.0-20260710151514-27b5a126dabe/go.mod h1:z7lx7wI3XZ4u9kmUtAVdwn1BCC9T8aieWSDcuDgPTdQ=
 github.com/smartcontractkit/chainlink-protos/node-platform v0.0.0-20260709145319-7782fb89eb16 h1:/vkKPJoweLkRd56V4YHGRAtTG4+/JAlgklGEfvH6l4c=
 github.com/smartcontractkit/chainlink-protos/node-platform v0.0.0-20260709145319-7782fb89eb16/go.mod h1:dkR2uYg9XYJuT1JASkPzWE51jjFkVb86P7a/yXe5/GM=
-github.com/smartcontractkit/chainlink-solana v1.3.1-0.20261104162848-c4963b1a9727 h1:N8peibHnuE0jCjH68Qj0HQuOv3ErdAu6VnpaGEagGxk=
-github.com/smartcontractkit/chainlink-solana v1.3.1-0.20261104162848-c4963b1a9727/go.mod h1:gqQNlom6LYt1gCt6gKtaZO139lSuh3vbRYPajSzekFs=
+github.com/smartcontractkit/chainlink-solana v1.3.1-0.20261207120922-9987cba6fd8c h1:b610rBophqkGjnkc8S21GO+nTPWbvAe5B100zEFKnM8=
+github.com/smartcontractkit/chainlink-solana v1.3.1-0.20261207120922-9987cba6fd8c/go.mod h1:u47qC4zIbZoSQ+oyWzlwydrsNIZZD86QfDZ4vXC9VEk=
 github.com/smartcontractkit/chainlink-solana/contracts v0.0.0-20260803170030-90043607d911 h1:W4PK74DX5n/DuOMl4H4fo4feVHSLGf4TxikTGxXs4ck=
 github.com/smartcontractkit/chainlink-solana/contracts v0.0.0-20260803170030-90043607d911/go.mod h1:O7SMNshOGxtQSRsQ/OnavA3Oyxu4mK8aKouHaf/GspI=
 github.com/smartcontractkit/freeport v0.1.3-0.20250828155247-add56fa28aad h1:lgHxTHuzJIF3Vj6LSMOnjhqKgRqYW+0MV2SExtCYL1Q=
