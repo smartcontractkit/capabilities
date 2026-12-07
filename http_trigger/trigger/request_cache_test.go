@@ -95,7 +95,7 @@ func TestRequestCache_Add_Success(t *testing.T) {
 	err := cache.add(t.Context(), entry)
 	require.NoError(t, err)
 
-	retrieved, err := cache.get(t.Context(), entry.RequestID)
+	retrieved, err := cache.get(t.Context(), entry.ExecutionID)
 	require.NoError(t, err)
 	require.NotNil(t, entry)
 	require.Equal(t, entry.ExecutionID, retrieved.ExecutionID)
