@@ -14,6 +14,7 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	caperrors "github.com/smartcontractkit/chainlink-common/pkg/capabilities/errors"
 	aptoscap "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/aptos"
+	capmon "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/monitoring"
 	commoncfg "github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/cresettings"
@@ -102,6 +103,16 @@ func (a *Aptos) initLimiters(limitsFactory limits.Factory) (err error) {
 
 func (a *Aptos) Close() error {
 	return services.CloseAll(a.reportSizeLimit, a.maxGasAmountLimit, a.writeReportBlockTimestampActive)
+}
+
+// MonitoringContext exposes the logger and capability-scoped metric labels consumed by the
+// generated v2 server wrapper (--with-monitoring), which emits lifecycle logs and OTel
+// metrics for every RPC.
+func (a *Aptos) MonitoringContext() capmon.MonitoringContext {
+	return capmon.MonitoringContext{
+		Logger:            a.lggr,
+		MetricsAttributes: a.messageBuilder.CapabilityMetricsAttributes,
+	}
 }
 
 func (a *Aptos) AccountAPTBalance(
