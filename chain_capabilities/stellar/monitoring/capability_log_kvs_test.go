@@ -25,12 +25,12 @@ func TestMessageBuilder_CapabilityLogKVs(t *testing.T) {
 		entries := observed.All()
 		require.Len(t, entries, 1)
 		fields := entries[0].ContextMap()
-		require.Equal(t, "stellar", fields["chain_family_name"])
 		require.Equal(t, "chain-1", fields["chain_id"])
-		require.Equal(t, "mainnet", fields["network_name"])
 		require.Equal(t, "stellar-mainnet", fields["network_name_full"])
-		require.Equal(t, "stellar:ChainSelector:1@1.0.0", fields["capability_id"])
 		require.Equal(t, "WriteReport", fields["method"])
+		require.NotContains(t, fields, "chain_family_name")
+		require.NotContains(t, fields, "network_name")
+		require.NotContains(t, fields, "capability_id")
 	})
 
 	t.Run("an unset value is reported as unknown", func(t *testing.T) {
