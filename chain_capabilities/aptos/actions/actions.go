@@ -14,6 +14,7 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	caperrors "github.com/smartcontractkit/chainlink-common/pkg/capabilities/errors"
 	aptoscap "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/aptos"
+	capmon "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/monitoring"
 	commoncfg "github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/cresettings"
@@ -23,6 +24,7 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 
 	capcommon "github.com/smartcontractkit/capabilities/chain_capabilities/common"
+	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 
 	"github.com/smartcontractkit/capabilities/chain_capabilities/aptos/config"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/aptos/monitoring"
@@ -44,6 +46,16 @@ type Aptos struct {
 	txSearchStartingBuffer          time.Duration
 	beholderProcessor               beholder.ProtoProcessor
 	messageBuilder                  *monitoring.MessageBuilder
+	txEvents                        txevents.Emitter
+}
+
+// WithTxEvents sets the emitter for ChainTransactionObserved events. A nil or NopEmitter
+// disables emission.
+func (a *Aptos) WithTxEvents(emitter txevents.Emitter) {
+	if emitter == nil {
+		emitter = txevents.NopEmitter{}
+	}
+	a.txEvents = emitter
 }
 
 func NewAptos(cfg *config.Config, p2pConfig map[string]string, aptosService types.AptosService, consensusHandler chainconsensus.RequestHandler, messageBuilder *monitoring.MessageBuilder, beholderProcessor beholder.ProtoProcessor, lggr logger.Logger, limitsFactory limits.Factory, transmissionScheduler ts.TransmissionScheduler, chainSelector uint64) (*Aptos, error) {
@@ -91,6 +103,16 @@ func (a *Aptos) initLimiters(limitsFactory limits.Factory) (err error) {
 
 func (a *Aptos) Close() error {
 	return services.CloseAll(a.reportSizeLimit, a.maxGasAmountLimit, a.writeReportBlockTimestampActive)
+}
+
+// MonitoringContext exposes the logger and capability-scoped metric labels consumed by the
+// generated v2 server wrapper (--with-monitoring), which emits lifecycle logs and OTel
+// metrics for every RPC.
+func (a *Aptos) MonitoringContext() capmon.MonitoringContext {
+	return capmon.MonitoringContext{
+		Logger:            a.lggr,
+		MetricsAttributes: a.messageBuilder.CapabilityMetricsAttributes,
+	}
 }
 
 func (a *Aptos) AccountAPTBalance(

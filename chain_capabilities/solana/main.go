@@ -222,7 +222,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		c.lggr.Infow("DeltaStage not configured, transmission scheduling disabled")
 	}
 
-	var toStart []interface{ Start(context.Context) error }
+	var toStart []services.StartClose
 	if cfg.ReadsEnabled {
 		consensusMetrics, err := consMetrics.NewConsensusMetrics(chainInfo)
 		if err != nil {
@@ -247,7 +247,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		if err != nil {
 			return fmt.Errorf("error when creating oracle: %w", err)
 		}
-		toStart = append(toStart, c.requestPoller, c.consensusHandler, c.oracle)
+		toStart = append(toStart, c.requestPoller, c.consensusHandler, capcommon.OracleService{Oracle: c.oracle})
 	} else {
 		c.lggr.Warn("Initialising solana oracle required for chain reads is disabled")
 	}
@@ -283,10 +283,8 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	}
 
 	toStart = append(toStart, c.triggerService)
-	for _, service := range toStart {
-		if err := service.Start(ctx); err != nil {
-			return err
-		}
+	if err := capcommon.StartServices(ctx, toStart...); err != nil {
+		return err
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)
