@@ -25,7 +25,6 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
-	"github.com/smartcontractkit/chainlink-common/x/config/markup/tomlmarkup"
 )
 
 // fake stands in for a generated capability server, which is what a real constructor returns. Only
@@ -361,9 +360,9 @@ func TestWithConfig(t *testing.T) {
 		assert.Equal(t, appConf{Name: "node", Count: 3}, *conf)
 	})
 
-	t.Run("reads a config file in the markup given by WithMarkup", func(t *testing.T) {
+	t.Run("reads a TOML config file", func(t *testing.T) {
 		path := writeConfig(t, "config.toml", "[cron]\nName = 'node'\nCount = 3\n")
-		conf, err := compatWith(t, []Option{WithMarkup(tomlmarkup.New())}, "--config", path)
+		conf, err := compat(t, "--config", path)
 		require.ErrorContains(t, err, "must be started by a go-plugin host")
 		assert.Equal(t, appConf{Name: "node", Count: 3}, *conf)
 	})
