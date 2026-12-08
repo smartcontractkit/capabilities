@@ -347,8 +347,8 @@ github.com/shirou/gopsutil v3.21.11+incompatible h1:+1+c1VGhc88SSonWP6foOcLhvnKl
 github.com/shirou/gopsutil v3.21.11+incompatible/go.mod h1:5b4v6he4MtMOwMlS0TUMTu2PcXUg8+E1lC7eC3UO/RA=
 github.com/shopspring/decimal v1.4.0 h1:bxl37RwXBklmTi0C79JfXCEBD1cqqHt0bbgBAGFp81k=
 github.com/shopspring/decimal v1.4.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
-github.com/smartcontractkit/capabilities/libs v0.0.0-20261201205123-b6a6888bb855 h1:+GrB52iRL1kIkO4Wst3C44Jk/0QX2DXp5lYPuBV44EI=
-github.com/smartcontractkit/capabilities/libs v0.0.0-20261201205123-b6a6888bb855/go.mod h1:VyMi4/zz1x9HQKQQYlklgceZXbG5xANCzvx3iGH9KFw=
+github.com/smartcontractkit/capabilities/libs v0.0.0-20261208161503-dccda654b780 h1:c2MMckyTfV4Fqcs9ibpwT0VtUMVlrj42taVfUFnakbA=
+github.com/smartcontractkit/capabilities/libs v0.0.0-20261208161503-dccda654b780/go.mod h1:40YaiSrj92sdKwZqlsu1oG2fXsF7faNIAgKFvzStxdc=
 github.com/smartcontractkit/chain-selectors v1.0.104 h1:/n9pPGM5W/+r1eHoWZv4VwX9LNS1af4+ICyhM8zKRNM=
 github.com/smartcontractkit/chain-selectors v1.0.104/go.mod h1:qy7whtgG5g+7z0jt0nRyii9bLND9m15NZTzuQPkMZ5w=
 github.com/smartcontractkit/chainlink-common v0.11.2-0.20261123132302-3db945c721d8 h1:/Ha7GrK/2S2L6sXECIX4oreW8OlNDzNQ0SEOLhddftA=
@@ -357,8 +357,8 @@ github.com/smartcontractkit/chainlink-common/keystore v1.3.1-0.20261111193935-c8
 github.com/smartcontractkit/chainlink-common/keystore v1.3.1-0.20261111193935-c83f8e2996fb/go.mod h1:WcOKzF6HkTDrkQ96aBHhcJ2IIYE7iK7M2tdt58ea2qc=
 github.com/smartcontractkit/chainlink-common/pkg/chipingress v0.0.11-0.20261119075727-f272852ab605 h1:8NbHKcKLqMf6EgVJz8Tejf/qbLFtlIopnEdKnrR2U2s=
 github.com/smartcontractkit/chainlink-common/pkg/chipingress v0.0.11-0.20261119075727-f272852ab605/go.mod h1:3yYb4lRMuGQp40rg4CYaYOv9HRXoy7XBc00L/cKzMB4=
-github.com/smartcontractkit/chainlink-common/x/config v0.0.0-20261125150930-3f35510fa7c8 h1:HnWBM6vtrEMPnBJWvqqRtum+H5pk0OWVdCb5sGB6vk4=
-github.com/smartcontractkit/chainlink-common/x/config v0.0.0-20261125150930-3f35510fa7c8/go.mod h1:XD91mcyeryS26BXD27Cos5Dq4KeIHLoC3GMPD4sL8XU=
+github.com/smartcontractkit/chainlink-common/x/config v0.0.0-20261207153019-dccb39086140 h1:dnv2wCGI4Eed7dNYwCbp7AwwaU4S6Jt6uTDgY98UtW8=
+github.com/smartcontractkit/chainlink-common/x/config v0.0.0-20261207153019-dccb39086140/go.mod h1:XD91mcyeryS26BXD27Cos5Dq4KeIHLoC3GMPD4sL8XU=
 github.com/smartcontractkit/chainlink-protos/cre/go v0.0.0-20261118180951-353e61fe935a h1:4nYc7fyl+qn2wnn978cfFaZsddYfo8x5UMGk3wD7cpE=
 github.com/smartcontractkit/chainlink-protos/cre/go v0.0.0-20261118180951-353e61fe935a/go.mod h1:/i8hjTPFdVWHiY+QjeSiVS2Z3GB3WAZznGgXHstC02E=
 github.com/smartcontractkit/chainlink-protos/linking-service/go v0.0.0-20251002192024-d2ad9222409b h1:QuI6SmQFK/zyUlVWEf0GMkiUYBPY4lssn26nKSd/bOM=
