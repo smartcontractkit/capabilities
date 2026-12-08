@@ -79,7 +79,7 @@ var embeddedPublicConfig = ocr3confighelper.PublicConfig{
 	DeltaProgress:                           5 * time.Second,
 	DeltaResend:                             2 * time.Second,
 	DeltaInitial:                            500 * time.Millisecond,
-	DeltaRound:                              time.Second,
+	DeltaRound:                              time.Millisecond,
 	DeltaGrace:                              500 * time.Millisecond,
 	DeltaCertifiedCommitRequest:             500 * time.Millisecond,
 	DeltaStage:                              5 * time.Second,
