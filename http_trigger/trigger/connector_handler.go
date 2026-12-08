@@ -224,7 +224,9 @@ func (h *connectorHandler) HandleGatewayMessage(ctx context.Context, gatewayID s
 	return nil
 }
 
-func (h *connectorHandler) sendErrorResponse(ctx context.Context, gatewayID string, reqID string, code int64, message string) {
+// sendErrorResponse includes workflowID (if known) in the error data so the gateway can route
+// the response when the same request ID is used by multiple workflows.
+func (h *connectorHandler) sendErrorResponse(ctx context.Context, gatewayID string, reqID string, workflowID string, code int64, message string) {
 	resp := &jsonrpc.Response[json.RawMessage]{
 		Version: "2.0",
 		ID:      reqID,
@@ -233,6 +235,12 @@ func (h *connectorHandler) sendErrorResponse(ctx context.Context, gatewayID stri
 			Code:    code,
 			Message: message,
 		},
+	}
+	if workflowID != "" {
+		if data, err := json.Marshal(gateway_common.HTTPTriggerResponse{WorkflowID: workflowID}); err == nil {
+			raw := json.RawMessage(data)
+			resp.Error.Data = &raw
+		}
 	}
 	h.sendResponse(ctx, gatewayID, resp)
 }
@@ -270,7 +278,7 @@ func (h *connectorHandler) processTrigger(ctx context.Context, gatewayID string,
 
 	workflowMetadata, err := h.resolveWorkflowMetadata(triggerReq.Workflow, l)
 	if err != nil {
-		h.sendErrorResponse(ctx, gatewayID, req.ID, jsonrpc.ErrInvalidRequest, "Workflow not registered")
+		h.sendErrorResponse(ctx, gatewayID, req.ID, selectorWorkflowID(triggerReq.Workflow), jsonrpc.ErrInvalidRequest, "Workflow not registered")
 		return
 	}
 
@@ -295,18 +303,18 @@ func (h *connectorHandler) processTrigger(ctx context.Context, gatewayID string,
 		l,
 	)
 	if err != nil {
-		h.sendErrorResponse(ctx, gatewayID, req.ID, jsonrpc.ErrInternal, "Internal server error")
+		h.sendErrorResponse(ctx, gatewayID, req.ID, workflowMetadata.WorkflowID, jsonrpc.ErrInternal, "Internal server error")
 		return
 	}
 
 	l = logger.With(l, "workflowExecutionID", workflowExecutionID)
-	if handled := h.handleRequestCaching(ctx, gatewayID, req, workflowExecutionID, l); handled {
+	if handled := h.handleRequestCaching(ctx, gatewayID, req, workflowMetadata.WorkflowID, workflowExecutionID, l); handled {
 		return
 	}
 
 	resp, err := h.createAcceptResponse(ctx, gatewayID, req, workflowMetadata.WorkflowID, workflowExecutionID, l)
 	if err != nil {
-		h.sendErrorResponse(ctx, gatewayID, req.ID, jsonrpc.ErrInternal, "Internal server error")
+		h.sendErrorResponse(ctx, gatewayID, req.ID, workflowMetadata.WorkflowID, jsonrpc.ErrInternal, "Internal server error")
 		return
 	}
 
@@ -467,15 +475,15 @@ func (h *connectorHandler) generateWorkflowExecutionID(
 	return ensureHexPrefix(workflowExecutionID), nil
 }
 
-func (h *connectorHandler) handleRequestCaching(ctx context.Context, gatewayID string, req *jsonrpc.Request[json.RawMessage], workflowExecutionID string, l logger.Logger) bool {
+func (h *connectorHandler) handleRequestCaching(ctx context.Context, gatewayID string, req *jsonrpc.Request[json.RawMessage], workflowID, workflowExecutionID string, l logger.Logger) bool {
 	reqHash, err := req.Digest()
 	if err != nil {
 		h.lggr.Errorw("Failed to compute request digest", "error", err, "gatewayID", gatewayID, "requestID", req.ID)
-		h.sendErrorResponse(ctx, gatewayID, req.ID, jsonrpc.ErrInternal, "Internal server error")
+		h.sendErrorResponse(ctx, gatewayID, req.ID, workflowID, jsonrpc.ErrInternal, "Internal server error")
 		return true
 	}
 
-	cachedEntry, err := h.requestCache.get(ctx, req.ID)
+	cachedEntry, err := h.requestCache.get(ctx, workflowExecutionID)
 	if err != nil {
 		l.Debugw("cached entry not found. Proceeding with request processing", "error", err)
 		return false // not handled, continue processing
@@ -488,7 +496,7 @@ func (h *connectorHandler) handleRequestCaching(ctx context.Context, gatewayID s
 			return true
 		}
 		l.Errorw("Request already in progress with different payload", "workflowID", cachedEntry.WorkflowID, "executionID", cachedEntry.ExecutionID)
-		h.sendErrorResponse(ctx, gatewayID, req.ID, jsonrpc.ErrConflict, "Request already in progress with different payload")
+		h.sendErrorResponse(ctx, gatewayID, req.ID, workflowID, jsonrpc.ErrConflict, "Request already in progress with different payload")
 		return true
 	}
 	return false // not handled, continue processing
@@ -504,7 +512,7 @@ func (h *connectorHandler) createAcceptResponse(ctx context.Context, gatewayID s
 	jsonPayload, err := json.Marshal(payload)
 	if err != nil {
 		l.Errorw("Failed to marshal HTTP trigger response", "error", err)
-		h.sendErrorResponse(ctx, gatewayID, req.ID, jsonrpc.ErrInternal, "Internal server error")
+		h.sendErrorResponse(ctx, gatewayID, req.ID, workflowID, jsonrpc.ErrInternal, "Internal server error")
 		return nil, err
 	}
 
@@ -544,7 +552,7 @@ func (h *connectorHandler) cacheRequestResponse(ctx context.Context, req *jsonrp
 func (h *connectorHandler) triggerWorkflow(ctx context.Context, workflowID string, reqID string, gatewayID string, input []byte, key gateway_common.AuthorizedKey) error {
 	workflow, ok := h.workflowStore.getWorkflowByID(workflowID)
 	if !ok {
-		h.sendErrorResponse(ctx, gatewayID, reqID, jsonrpc.ErrInvalidRequest, "Workflow not registered")
+		h.sendErrorResponse(ctx, gatewayID, reqID, workflowID, jsonrpc.ErrInvalidRequest, "Workflow not registered")
 		return fmt.Errorf("workflowID %s not registered", workflowID)
 	}
 	err := workflow.trigger(ctx, capabilities.TriggerAndId[*http.Payload]{
@@ -560,11 +568,18 @@ func (h *connectorHandler) triggerWorkflow(ctx context.Context, workflowID strin
 	})
 	if err != nil {
 		if errors.Is(err, errWorkflowClosed) {
-			h.sendErrorResponse(ctx, gatewayID, reqID, jsonrpc.ErrInvalidRequest, err.Error())
+			h.sendErrorResponse(ctx, gatewayID, reqID, workflowID, jsonrpc.ErrInvalidRequest, err.Error())
 		} else if errors.Is(err, errFullChannel) {
-			h.sendErrorResponse(ctx, gatewayID, reqID, jsonrpc.ErrServerOverloaded, err.Error())
+			h.sendErrorResponse(ctx, gatewayID, reqID, workflowID, jsonrpc.ErrServerOverloaded, err.Error())
 		}
 		return err
 	}
 	return nil
+}
+
+func selectorWorkflowID(workflow gateway_common.WorkflowSelector) string {
+	if workflow.WorkflowID == "" {
+		return ""
+	}
+	return normalizeHex(workflow.WorkflowID, expectedWorkflowIDLen)
 }
