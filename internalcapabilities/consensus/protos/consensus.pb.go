@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        v5.29.3
-// source: capabilities/internalcapabilities/consensus/x/v1alpha/consensus.proto
+// source: capabilities/internal/consensus/x/v1alpha/consensus.proto
 
 // The development package: its production protos are released as capabilities.internal.consensus.v1alpha, which
 // never changes.
