@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package capabilities.pricefeed.v1;
+
+option go_package = "github.com/smartcontractkit/capabilities/pricefeed/protos";
+
+// TODO
+message GetPriceRequest {}
+
+// TODO
+message GetPriceReply {}
