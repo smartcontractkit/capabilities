@@ -1886,6 +1886,61 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 		require.Equal(t, contracts.TransmissionStateFailed, info.State)
 		require.Less(t, time.Since(start), 500*time.Millisecond)
 	})
+
+	t.Run("failed state lookups do not overrun the delta stage", func(t *testing.T) {
+		const queuePosition = 2
+		const deltaStage = 100 * time.Millisecond
+		stageDuration := queuePosition * deltaStage
+
+		cases := map[string]func(ctx context.Context) ([]*evmtypes.Log, error){
+			// e.g. the prior attempt's log has fallen out of the lookback window
+			"no logs found": func(context.Context) ([]*evmtypes.Log, error) {
+				return nil, nil
+			},
+			// e.g. a hanging RPC: the lookup only returns once its context is done
+			"lookup blocks until its context is done": func(ctx context.Context) ([]*evmtypes.Log, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		}
+		for name, getLogs := range cases {
+			t.Run(name, func(t *testing.T) {
+				wr, testLogger, mockForwarderClient, request, transmissionID :=
+					setupPollTransmissionInfoForQueuePosition(t, queuePosition)
+				wr.transmissionScheduler.DeltaStage = deltaStage
+				request.GasConfig = &evm.GasConfig{GasLimit: 500_000}
+
+				mockForwarderClient.EXPECT().
+					GetTransmissionInfo(mock.Anything, transmissionID).
+					Return(contracts.TransmissionInfo{
+						Success: false,
+						State:   contracts.TransmissionStateFailed,
+					}, nil).
+					Maybe()
+
+				var lookups atomic.Int64
+				mockForwarderClient.EXPECT().
+					GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					RunAndReturn(func(ctx context.Context, _ common.Address, _ [32]byte, _ [2]byte) ([]*evmtypes.Log, error) {
+						lookups.Add(1)
+						return getLogs(ctx)
+					}).
+					Maybe()
+
+				start := time.Now()
+				txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+				info, err := wr.pollTransmissionInfo(t.Context(), request, monitoring.TelemetryContext{}, transmissionID, queuePosition, txHashRetriever)
+				elapsed := time.Since(start)
+
+				require.NoError(t, err)
+				require.Equal(t, contracts.TransmissionStateFailed, info.State)
+				require.Positive(t, lookups.Load())
+				require.GreaterOrEqual(t, elapsed, stageDuration)
+				// A retrying lookup would hold the loop for up to 60s; allow generous scheduling slack.
+				require.Less(t, elapsed, stageDuration+time.Second)
+			})
+		}
+	})
 }
 
 func TestPollTransmissionInfo_RaceConditions(t *testing.T) {
