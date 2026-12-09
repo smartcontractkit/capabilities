@@ -39,6 +39,7 @@ func TestRejects(t *testing.T) {
 		"no kind":      {"--category", "example", "--name", "thing"},
 		"bad category": {"--action", "--category", "Example", "--name", "thing"},
 		"bad name":     {"--action", "--category", "example", "--name", "my-thing"},
+		"reserved dir": {"--action", "--category", "internalcapabilities", "--name", "thing"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cmd, _ := command(t, append(args, "--out-dir", t.TempDir())...)
@@ -77,6 +78,17 @@ func TestCleanKeepsAddedFiles(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(dir, gone))
 		assert.NoDirExists(t, filepath.Join(dir, gone))
 	}
+}
+
+// The internal category is scaffolded into internalcapabilities, so its module is importable outside this repo,
+// while its protos keep the internal name. internalcapabilities itself is reserved as that directory.
+func TestInternalCategory(t *testing.T) {
+	s := &scaffold{}
+	s.Category, s.Name, s.Action = "internal", "thing", true
+	assert.Equal(t, "internalcapabilities", s.categoryDir())
+
+	s.Category = "example"
+	assert.Equal(t, "example", s.categoryDir())
 }
 
 func TestNoModuleFiles(t *testing.T) {

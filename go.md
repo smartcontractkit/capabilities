@@ -26,9 +26,9 @@ flowchart LR
 	capabilities/integration_tests --> chainlink/v2
 	capabilities/integration_tests --> cre-sdk-go/capabilities/blockchain/evm
 	click capabilities/integration_tests href "https://github.com/smartcontractkit/capabilities"
-	capabilities/internal/consensus --> capabilities/libs
-	capabilities/internal/consensus --> cre-sdk-go
-	click capabilities/internal/consensus href "https://github.com/smartcontractkit/capabilities"
+	capabilities/internalcapabilities/consensus --> capabilities/libs
+	capabilities/internalcapabilities/consensus --> cre-sdk-go
+	click capabilities/internalcapabilities/consensus href "https://github.com/smartcontractkit/capabilities"
 	capabilities/libs --> chainlink-common/keystore
 	capabilities/libs --> chainlink-common/x/config
 	click capabilities/libs href "https://github.com/smartcontractkit/capabilities"
@@ -243,7 +243,7 @@ flowchart LR
 		 capabilities/http_action
 		 capabilities/http_trigger
 		 capabilities/integration_tests
-		 capabilities/internal/consensus
+		 capabilities/internalcapabilities/consensus
 		 capabilities/libs
 		 capabilities/scheduler/cron
 	end
