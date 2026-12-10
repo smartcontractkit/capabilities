@@ -2,9 +2,11 @@ package actions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/gagliardetto/solana-go"
+	"github.com/gagliardetto/solana-go/rpc"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	soltypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/solana"
@@ -31,6 +33,11 @@ type logReader struct {
 	sigInProgress      soltypes.EventSignature
 	sigProcessed       soltypes.EventSignature
 }
+
+// ErrExecutionStateWithoutLog is returned while the forwarder's execution state account proves the report
+// succeeded onchain, but the log poller has not indexed the ReportProcessed log (needed for the tx signature) yet.
+// The transmission is final: callers must wait for the log and never submit again.
+var ErrExecutionStateWithoutLog = errors.New("report executed onchain but ReportProcessed log is not indexed yet")
 
 // OnChainTransmissionInfoProvider derives transmission state from tracked forwarder logs.
 // A ReportProcessed log is tracked only from successfully executed transactions, so its
@@ -67,7 +74,27 @@ func newOnChainTransmissionInfoProvider(ctx context.Context, programID, forwarde
 	}, nil
 }
 
+// GetTransmissionInfo reports the state of a transmission. Success is decided by the forwarder's execution
+// state account read at confirmed commitment, which is ahead of the log index: when the account exists the
+// report is executed and ErrExecutionStateWithoutLog is returned until the ReportProcessed log
+// (the source of the tx signature) is indexed. Failure and the lack of attempts are derived from logs only,
+// since a reverted transaction leaves no account behind.
 func (p *OnChainTransmissionInfoProvider) GetTransmissionInfo(ctx context.Context, transmissionID [32]byte) (TransmissionInfo, error) {
+	executed, err := p.executionStateExists(ctx, transmissionID)
+	if err != nil {
+		return TransmissionInfo{}, err
+	}
+	if executed {
+		processedLogs, qErr := p.lr.queryProcessed(ctx, transmissionID)
+		if qErr != nil {
+			return TransmissionInfo{}, fmt.Errorf("failed to request ReportProcessed events: %w", qErr)
+		}
+		if len(processedLogs) == 0 {
+			return TransmissionInfo{}, ErrExecutionStateWithoutLog
+		}
+		return TransmissionInfo{State: TransmissionStateSucceeded, Signature: solana.Signature(processedLogs[0].TxHash)}, nil
+	}
+
 	inProgressLogs, err := p.lr.queryInProgress(ctx, transmissionID)
 	if err != nil {
 		return TransmissionInfo{}, fmt.Errorf("failed to request ReportInProgress events: %w", err)
@@ -93,6 +120,24 @@ func (p *OnChainTransmissionInfoProvider) GetTransmissionInfo(ctx context.Contex
 	// attempt so far landed in a reverted tx (a successful tx would have emitted a
 	// tracked ReportProcessed log).
 	return TransmissionInfo{State: TransmissionStateFailed, Signature: solana.Signature(inProgressLogs[0].TxHash)}, nil
+}
+
+func (p *OnChainTransmissionInfoProvider) executionStateExists(ctx context.Context, transmissionID [32]byte) (bool, error) {
+	pda, err := deriveExecutionStatePDA(p.forwarderProgramID, p.forwarderState, transmissionID)
+	if err != nil {
+		return false, fmt.Errorf("failed to derive execution state: %w", err)
+	}
+	acc, err := p.GetAccountInfoWithOpts(ctx, soltypes.GetAccountInfoRequest{
+		Account: soltypes.PublicKey(pda),
+		Opts:    &soltypes.GetAccountInfoOpts{Commitment: soltypes.CommitmentConfirmed},
+	})
+	if errors.Is(err, rpc.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to read execution state: %w", err)
+	}
+	return acc != nil && acc.Value != nil, nil
 }
 
 // Legacy LogTracking doesn't validate against forwarder state used in Event.

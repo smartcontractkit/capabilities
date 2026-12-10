@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gagliardetto/solana-go"
+	"github.com/gagliardetto/solana-go/rpc"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
@@ -170,13 +171,100 @@ func TestNewOnChainTransmissionInfoProvider(t *testing.T) {
 	})
 }
 
+func executionStateRequestMatcher(pda solana.PublicKey) interface{} {
+	return mock.MatchedBy(func(r soltypes.GetAccountInfoRequest) bool {
+		return r.Account == soltypes.PublicKey(pda) && r.Opts != nil && r.Opts.Commitment == soltypes.CommitmentConfirmed
+	})
+}
+
+// expectExecutionState mocks the confirmed read of the transmission's execution state account.
+func expectExecutionState(t *testing.T, svc *mocks.SolanaService, programID, forwarderState solana.PublicKey, transmissionID [32]byte, exists bool) {
+	t.Helper()
+	pda, err := deriveExecutionStatePDA(programID, forwarderState, transmissionID)
+	require.NoError(t, err)
+	reply := &soltypes.GetAccountInfoReply{}
+	if exists {
+		reply.Value = &soltypes.Account{}
+	}
+	svc.EXPECT().GetAccountInfoWithOpts(mock.Anything, executionStateRequestMatcher(pda)).Return(reply, nil).Once()
+}
 func TestOnChainTransmissionInfoProvider_GetTransmissionInfo(t *testing.T) {
 	t.Parallel()
+
+	t.Run("execution state exists and log indexed - succeeded with logged signature", func(t *testing.T) {
+		t.Parallel()
+		svc, provider, programID, forwarderState := newTestProvider(t)
+		transmissionID := [32]byte{11}
+		expectExecutionState(t, svc, programID, forwarderState, transmissionID, true)
+		successfulSig := solana.Signature{3}
+
+		svc.EXPECT().
+			QueryTrackedLogs(mock.Anything, forwarderLogQueryMatcher(testSigProcessed, transmissionID, programID, forwarderState), mock.Anything).
+			Return([]*soltypes.Log{testLog(successfulSig, 200, 0)}, nil).
+			Once()
+
+		info, err := provider.GetTransmissionInfo(t.Context(), transmissionID)
+		require.NoError(t, err)
+		require.Equal(t, TransmissionInfo{State: TransmissionStateSucceeded, Signature: successfulSig}, info)
+	})
+
+	t.Run("execution state exists but log not indexed - never reports failed or not attempted", func(t *testing.T) {
+		t.Parallel()
+		svc, provider, programID, forwarderState := newTestProvider(t)
+		transmissionID := [32]byte{12}
+		expectExecutionState(t, svc, programID, forwarderState, transmissionID, true)
+
+		// Neither ReportInProgress nor ReportProcessed is indexed yet.
+		svc.EXPECT().
+			QueryTrackedLogs(mock.Anything, forwarderLogQueryMatcher(testSigProcessed, transmissionID, programID, forwarderState), mock.Anything).
+			Return([]*soltypes.Log{}, nil).
+			Once()
+
+		_, err := provider.GetTransmissionInfo(t.Context(), transmissionID)
+		require.ErrorIs(t, err, ErrExecutionStateWithoutLog)
+	})
+
+	t.Run("execution state account not found - falls back to logs", func(t *testing.T) {
+		t.Parallel()
+		svc, provider, programID, forwarderState := newTestProvider(t)
+		transmissionID := [32]byte{13}
+		pda, err := deriveExecutionStatePDA(programID, forwarderState, transmissionID)
+		require.NoError(t, err)
+		svc.EXPECT().
+			GetAccountInfoWithOpts(mock.Anything, executionStateRequestMatcher(pda)).
+			Return(nil, rpc.ErrNotFound).
+			Once()
+		svc.EXPECT().
+			QueryTrackedLogs(mock.Anything, forwarderLogQueryMatcher(testSigInProgress, transmissionID, programID, forwarderState), mock.Anything).
+			Return([]*soltypes.Log{}, nil).
+			Once()
+
+		info, err := provider.GetTransmissionInfo(t.Context(), transmissionID)
+		require.NoError(t, err)
+		require.Equal(t, TransmissionStateNotAttempted, info.State)
+	})
+
+	t.Run("execution state read fails", func(t *testing.T) {
+		t.Parallel()
+		svc, provider, programID, forwarderState := newTestProvider(t)
+		transmissionID := [32]byte{14}
+		pda, err := deriveExecutionStatePDA(programID, forwarderState, transmissionID)
+		require.NoError(t, err)
+		svc.EXPECT().
+			GetAccountInfoWithOpts(mock.Anything, executionStateRequestMatcher(pda)).
+			Return(nil, errors.New("rpc unavailable")).
+			Once()
+
+		_, err = provider.GetTransmissionInfo(t.Context(), transmissionID)
+		require.ErrorContains(t, err, "failed to read execution state")
+		require.NotErrorIs(t, err, ErrExecutionStateWithoutLog)
+	})
 
 	t.Run("no forwarder logs - not attempted", func(t *testing.T) {
 		t.Parallel()
 		svc, provider, programID, forwarderState := newTestProvider(t)
 		transmissionID := [32]byte{1, 2, 3}
+		expectExecutionState(t, svc, programID, forwarderState, transmissionID, false)
 
 		svc.EXPECT().
 			QueryTrackedLogs(mock.Anything, forwarderLogQueryMatcher(testSigInProgress, transmissionID, programID, forwarderState), mock.Anything).
@@ -193,6 +281,7 @@ func TestOnChainTransmissionInfoProvider_GetTransmissionInfo(t *testing.T) {
 		t.Parallel()
 		svc, provider, programID, forwarderState := newTestProvider(t)
 		transmissionID := [32]byte{9}
+		expectExecutionState(t, svc, programID, forwarderState, transmissionID, false)
 
 		revertedSig := solana.Signature{1}
 		successfulSig := solana.Signature{2}
@@ -216,6 +305,7 @@ func TestOnChainTransmissionInfoProvider_GetTransmissionInfo(t *testing.T) {
 		t.Parallel()
 		svc, provider, programID, forwarderState := newTestProvider(t)
 		transmissionID := [32]byte{7}
+		expectExecutionState(t, svc, programID, forwarderState, transmissionID, false)
 
 		earliestSig := solana.Signature{4}
 
@@ -240,6 +330,7 @@ func TestOnChainTransmissionInfoProvider_GetTransmissionInfo(t *testing.T) {
 		t.Parallel()
 		svc, provider, programID, forwarderState := newTestProvider(t)
 		transmissionID := [32]byte{5}
+		expectExecutionState(t, svc, programID, forwarderState, transmissionID, false)
 		expectedErr := errors.New("rpc unavailable")
 
 		svc.EXPECT().
@@ -256,6 +347,7 @@ func TestOnChainTransmissionInfoProvider_GetTransmissionInfo(t *testing.T) {
 		t.Parallel()
 		svc, provider, programID, forwarderState := newTestProvider(t)
 		transmissionID := [32]byte{6}
+		expectExecutionState(t, svc, programID, forwarderState, transmissionID, false)
 		expectedErr := errors.New("rpc unavailable")
 
 		svc.EXPECT().

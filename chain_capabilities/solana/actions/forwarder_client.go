@@ -286,13 +286,19 @@ func convertMetaPB(m []*solcap.AccountMeta) ([]*solana.AccountMeta, error) {
 }
 
 func (fc *forwarderClient) deriveExecutionState(transmissionID [32]byte) (solana.PublicKey, error) {
+	return deriveExecutionStatePDA(fc.forwarderProgramID, fc.forwarderState, transmissionID)
+}
+
+// deriveExecutionStatePDA derives the forwarder's execution state account of a transmission.
+// The forwarder creates it only when the report is executed successfully, so its existence proves success.
+func deriveExecutionStatePDA(programID, forwarderState solana.PublicKey, transmissionID [32]byte) (solana.PublicKey, error) {
 	seeds := [][]byte{
 		[]byte("execution_state"),
-		fc.forwarderState.Bytes(),
+		forwarderState.Bytes(),
 		transmissionID[:],
 	}
 
-	ret, _, err := solana.FindProgramAddress(seeds, fc.forwarderProgramID)
+	ret, _, err := solana.FindProgramAddress(seeds, programID)
 
 	return ret, err
 }

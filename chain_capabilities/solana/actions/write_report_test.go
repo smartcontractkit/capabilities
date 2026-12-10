@@ -930,6 +930,86 @@ func TestPollTransmissionInfo_RaceConditions_Solana(t *testing.T) {
 		require.Greater(t, rpcCalls.Load(), int64(0))
 		require.Error(t, err)
 	})
+
+	t.Run("executed onchain without indexed log keeps waiting past delta stage and returns the logged signature", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		wr, mockTrInfo := setupSolanaPollTransmissionInfo(t)
+		wr.transmissionScheduler.DeltaStage = 50 * time.Millisecond
+
+		sig := solana.Signature{7}
+		var logIndexed atomic.Bool
+		go func() {
+			time.Sleep(300 * time.Millisecond) // well past the stage boundary
+			logIndexed.Store(true)
+		}()
+		mockTrInfo.EXPECT().
+			GetTransmissionInfo(mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, [32]byte) (TransmissionInfo, error) {
+				if logIndexed.Load() {
+					return TransmissionInfo{State: TransmissionStateSucceeded, Signature: sig}, nil
+				}
+				return TransmissionInfo{}, ErrExecutionStateWithoutLog
+			}).
+			Maybe()
+
+		var transmissionID [32]byte
+		info, _, err := wr.pollTransmissionInfo(ctx, &solcap.WriteReportRequest{}, transmissionID, 1)
+		require.NoError(t, err)
+		require.True(t, logIndexed.Load(), "must not return before the log is indexed")
+		require.Equal(t, TransmissionInfo{State: TransmissionStateSucceeded, Signature: sig}, info)
+	})
+
+	t.Run("lagging read after execution was seen is ignored and does not lead to a submit", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		wr, mockTrInfo := setupSolanaPollTransmissionInfo(t)
+		wr.transmissionScheduler.DeltaStage = 50 * time.Millisecond
+
+		sig := solana.Signature{8}
+		var calls atomic.Int64
+		mockTrInfo.EXPECT().
+			GetTransmissionInfo(mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, [32]byte) (TransmissionInfo, error) {
+				switch calls.Add(1) {
+				case 1:
+					return TransmissionInfo{}, ErrExecutionStateWithoutLog
+				case 2: // lagging RPC does not see the execution state anymore
+					return TransmissionInfo{State: TransmissionStateNotAttempted}, nil
+				case 3:
+					return TransmissionInfo{State: TransmissionStateFailed, Signature: solana.Signature{9}}, nil
+				default:
+					return TransmissionInfo{State: TransmissionStateSucceeded, Signature: sig}, nil
+				}
+			}).
+			Maybe()
+
+		var transmissionID [32]byte
+		info, _, err := wr.pollTransmissionInfo(ctx, &solcap.WriteReportRequest{}, transmissionID, 1)
+		require.NoError(t, err)
+		require.True(t, wr.executed)
+		require.Equal(t, TransmissionInfo{State: TransmissionStateSucceeded, Signature: sig}, info)
+		require.GreaterOrEqual(t, calls.Load(), int64(4))
+	})
+
+	t.Run("executed onchain but log never indexed times out instead of submitting", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+		defer cancel()
+
+		wr, mockTrInfo := setupSolanaPollTransmissionInfo(t)
+		wr.transmissionScheduler.DeltaStage = 50 * time.Millisecond
+
+		mockTrInfo.EXPECT().
+			GetTransmissionInfo(mock.Anything, mock.Anything).
+			Return(TransmissionInfo{}, ErrExecutionStateWithoutLog).
+			Maybe()
+
+		var transmissionID [32]byte
+		_, _, err := wr.pollTransmissionInfo(ctx, &solcap.WriteReportRequest{}, transmissionID, 1)
+		require.ErrorIs(t, err, ErrExecutionStateWithoutLog)
+	})
 }
 
 func TestValidateRemainingAccountHash(t *testing.T) {
