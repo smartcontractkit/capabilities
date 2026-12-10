@@ -684,10 +684,8 @@ func (wr *WriteReport) pollTransmissionInfo(
 func (wr *WriteReport) waitForExecutedLog(ctx context.Context, transmissionID [32]byte) (TransmissionInfo, error) {
 	wr.executed = true
 	wr.lggr.Infow("Report already executed onchain, waiting for ReportProcessed log")
-	err := ErrExecutionStateWithoutLog
 	for attempt := 0; ; attempt++ {
-		var info TransmissionInfo
-		info, err = wr.transmissionInfoProvider.GetTransmissionInfo(ctx, transmissionID)
+		info, err := wr.transmissionInfoProvider.GetTransmissionInfo(ctx, transmissionID)
 		switch {
 		case err == nil && info.State == TransmissionStateSucceeded:
 			return info, nil

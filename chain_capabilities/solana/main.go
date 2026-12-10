@@ -48,11 +48,6 @@ const (
 	versionRefsMain                    = "refs/heads/main"
 	schemaBasePath                     = repoCLLCapabilities + "/" + versionRefsMain + "/chain_capabilities/solana/monitoring"
 	defaultMaxUnknownRequestsCacheSize = 1000
-
-	// minDeltaStage must cover the lag of the log poller index that transmission scheduling relies on:
-	// block finality, the poller tick (2 x block time) and RPC lag. A lower value makes staggered nodes
-	// submit duplicate transactions that revert onchain and burn fees.
-	minDeltaStage = 10 * time.Second
 )
 
 type capabilityGRPCService struct {
