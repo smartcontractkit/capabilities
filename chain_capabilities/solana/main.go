@@ -201,25 +201,23 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		return fmt.Errorf("failed to create monitoring proto processor: %w", err)
 	}
 
-	var scheduler ts.TransmissionScheduler
-	if cfg.DeltaStage > 0 {
-		// TODO(CRE-4409 follow-up): use dependencies.CapabilityDonID once Solana
-		// starts emitting KeyDonID events.
-		// Until then, passing 0 preserves the legacy "first matched DON" behavior.
-		myDON, err := ts.InitMyDON(ctx, dependencies.CapabilityRegistry, c.id, 0, c.lggr, false)
-		if err != nil {
-			return fmt.Errorf("failed to init DON: %w", err)
-		}
-		c.DON = &myDON
-		c.lggr.Debugw("Initialised DON", "donID", c.DON.ID, "donName", c.DON.Name, "members", len(c.DON.Members), "F", c.DON.F)
-		scheduler, err = ts.InitialiseTransmissionScheduler(ctx, dependencies.CapabilityRegistry, cfg.DeltaStage, c.lggr, c.DON, false)
-		if err != nil {
-			return fmt.Errorf("failed to initialize transmission scheduler: %w", err)
-		}
-		c.lggr.Debugw("Initialised transmission scheduler", "deltaStage", cfg.DeltaStage)
-	} else {
-		c.lggr.Infow("DeltaStage not configured, transmission scheduling disabled")
+	if cfg.DeltaStage <= 0 {
+		return fmt.Errorf("delta stage has to be set")
 	}
+	// TODO(CRE-4409 follow-up): use dependencies.CapabilityDonID once Solana
+	// starts emitting KeyDonID events.
+	// Until then, passing 0 preserves the legacy "first matched DON" behavior.
+	myDON, err := ts.InitMyDON(ctx, dependencies.CapabilityRegistry, c.id, 0, c.lggr, false)
+	if err != nil {
+		return fmt.Errorf("failed to init DON: %w", err)
+	}
+	c.DON = &myDON
+	c.lggr.Debugw("Initialised DON", "donID", c.DON.ID, "donName", c.DON.Name, "members", len(c.DON.Members), "F", c.DON.F)
+	scheduler, err := ts.InitialiseTransmissionScheduler(ctx, dependencies.CapabilityRegistry, cfg.DeltaStage, c.lggr, c.DON, false)
+	if err != nil {
+		return fmt.Errorf("failed to initialize transmission scheduler: %w", err)
+	}
+	c.lggr.Debugw("Initialised transmission scheduler", "deltaStage", cfg.DeltaStage)
 
 	var toStart []interface{ Start(context.Context) error }
 	if cfg.ReadsEnabled {
