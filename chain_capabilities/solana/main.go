@@ -209,9 +209,6 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	if cfg.DeltaStage <= 0 {
 		return fmt.Errorf("delta stage has to be set")
 	}
-	if cfg.DeltaStage < minDeltaStage {
-		return fmt.Errorf("delta stage %s is below the minimum of %s", cfg.DeltaStage, minDeltaStage)
-	}
 	// TODO(CRE-4409 follow-up): use dependencies.CapabilityDonID once Solana
 	// starts emitting KeyDonID events.
 	// Until then, passing 0 preserves the legacy "first matched DON" behavior.
