@@ -10,10 +10,6 @@ import (
 	soltypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/solana"
 )
 
-// firstVersionWithInlineConfig is the first transaction version whose compute unit limit lives in an
-// inline transaction config; ComputeBudget instructions are no-ops there, so they must not be trusted.
-const firstVersionWithInlineConfig soltypes.TransactionVersion = 1
-
 func verifyPriorTxMatchesExpected(msg soltypes.Message, loaded soltypes.LoadedAddresses, expected *solana.GenericInstruction) error {
 	keys := make([]solana.PublicKey, 0, len(msg.AccountKeys)+len(loaded.Writable)+len(loaded.ReadOnly))
 	for _, k := range msg.AccountKeys {
