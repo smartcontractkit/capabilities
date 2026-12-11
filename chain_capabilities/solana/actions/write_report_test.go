@@ -1402,3 +1402,18 @@ func TestWriteReport_FailedTransmissionRetry(t *testing.T) {
 		helper.creForwarderClient.AssertNotCalled(t, "InvokeOnReport", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 }
+
+func TestPayerOutflowLamports(t *testing.T) {
+	// Real mainnet tx: fee 5000 + 517575 rent for a created account.
+	require.Equal(t, uint64(522575), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{3047309561, 0}, PostBalances: []uint64{3046786986, 517575},
+	}))
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{Fee: 5000}))
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{100}, PostBalances: []uint64{100, 1},
+	}))
+	// Refund larger than fee must not go below the fee.
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{100}, PostBalances: []uint64{200},
+	}))
+}

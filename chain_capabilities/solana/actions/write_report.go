@@ -635,6 +635,21 @@ type feeAndStatus struct {
 	status eventspb.TxStatus
 }
 
+// payerOutflowLamports returns the total lamports the fee payer (account index 0) spent on the
+// transaction: the execution fee plus rent deposited for accounts created by it (e.g. the
+// execution state account and any accounts created by the receiver). It falls back to Meta.Fee
+// when balance data is unavailable.
+func payerOutflowLamports(meta *soltypes.TransactionMeta) uint64 {
+	if len(meta.PreBalances) == 0 || len(meta.PreBalances) != len(meta.PostBalances) {
+		return meta.Fee
+	}
+	pre, post := meta.PreBalances[0], meta.PostBalances[0]
+	if pre <= post || pre-post < meta.Fee {
+		return meta.Fee
+	}
+	return pre - post
+}
+
 func (wr *WriteReport) getFeeAndStatus(ctx context.Context, sig solana.Signature) (uint64, eventspb.TxStatus, error) {
 	tx, err := wr.GetTransaction(ctx, soltypes.GetTransactionRequest{Signature: soltypes.Signature(sig)})
 	if err != nil {
@@ -647,13 +662,13 @@ func (wr *WriteReport) getFeeAndStatus(ctx context.Context, sig solana.Signature
 		return 0, eventspb.TxStatus_TX_STATUS_UNSPECIFIED, errors.New("failed to get transaction fee: empty transaction meta")
 	}
 
-	feeInLamports := tx.Meta.Fee
+	feeInLamports := payerOutflowLamports(tx.Meta)
 	status := eventspb.TxStatus_TX_STATUS_SUCCESS
 	if tx.Meta.Err != "" {
 		status = eventspb.TxStatus_TX_STATUS_REVERTED
 	}
 
-	wr.lggr.Debugw("WriteReport fee", "feeInLamports", feeInLamports, "txStatus", status.String())
+	wr.lggr.Debugw("WriteReport fee", "feeInLamports", feeInLamports, "baseFeeInLamports", tx.Meta.Fee, "txStatus", status.String())
 	return feeInLamports, status, nil
 }
 
