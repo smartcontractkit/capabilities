@@ -195,7 +195,7 @@ func NewMetrics() (Metrics, error) {
 	if err != nil {
 		return Metrics{}, fmt.Errorf("failed to create write report successful early return metric: %w", err)
 	}
-	wrErr := commoncapbeholder.NewMetricsInfoCapBasic(ns("write_report_error"), commonbeholder.ToSchemaFullName(&WriteReportError{}))
+	wrErr := commoncapbeholder.NewMetricsInfoCapBasicWithBuckets(ns("write_report_error"), commonbeholder.ToSchemaFullName(&WriteReportError{}), latencyBucketBoundariesMs)
 	m.WriteReportError.basic, err = commoncapbeholder.NewMetricsCapBasic(wrErr)
 	if err != nil {
 		return Metrics{}, fmt.Errorf("failed to create write report error metric: %w", err)
