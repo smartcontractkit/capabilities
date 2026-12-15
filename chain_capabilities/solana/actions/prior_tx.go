@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/gagliardetto/solana-go"
@@ -12,7 +13,11 @@ import (
 // inline transaction config; ComputeBudget instructions are no-ops there, so they must not be trusted.
 const firstVersionWithInlineConfig soltypes.TransactionVersion = 1
 
-func verifyPriorTxMatchesExpected(msg soltypes.Message, loaded soltypes.LoadedAddresses, expected *solana.GenericInstruction) error {
+// verifyPriorTxMatchesExpected checks that a prior tx is an attempt at the expected report. A v1 tx
+// must hold exactly the report instruction. Legacy/v0 txs (sent by nodes not yet on v1) may
+// additionally carry ComputeBudget instructions, which cannot fail a tx after the forwarder has
+// logged ReportInProgress other than through the compute limit that the caller reads.
+func verifyPriorTxMatchesExpected(version soltypes.TransactionVersion, msg soltypes.Message, loaded soltypes.LoadedAddresses, expected *solana.GenericInstruction) error {
 	keys := make([]solana.PublicKey, 0, len(msg.AccountKeys)+len(loaded.Writable)+len(loaded.ReadOnly))
 	for _, k := range msg.AccountKeys {
 		keys = append(keys, solana.PublicKey(k))
@@ -24,13 +29,22 @@ func verifyPriorTxMatchesExpected(msg soltypes.Message, loaded soltypes.LoadedAd
 		keys = append(keys, solana.PublicKey(k))
 	}
 
-	// The node submits the report as a single-instruction v1 transaction (the compute limit is an inline config)
-	if len(msg.Instructions) != 1 {
-		return fmt.Errorf("transaction has %d instructions, expected exactly 1", len(msg.Instructions))
+	var actual *soltypes.CompiledInstruction
+	for i := range msg.Instructions {
+		ix := &msg.Instructions[i]
+		if int(ix.ProgramIDIndex) >= len(msg.AccountKeys) {
+			return fmt.Errorf("instruction program id index %d out of range", ix.ProgramIDIndex)
+		}
+		if version < firstVersionWithInlineConfig && keys[ix.ProgramIDIndex].Equals(solana.ComputeBudget) {
+			continue
+		}
+		if actual != nil {
+			return fmt.Errorf("transaction has more than one instruction besides the report (%d total)", len(msg.Instructions))
+		}
+		actual = ix
 	}
-	actual := &msg.Instructions[0]
-	if int(actual.ProgramIDIndex) >= len(msg.AccountKeys) {
-		return fmt.Errorf("instruction program id index %d out of range", actual.ProgramIDIndex)
+	if actual == nil {
+		return errors.New("transaction has no report instruction")
 	}
 	if !keys[actual.ProgramIDIndex].Equals(expected.ProgramID()) {
 		return fmt.Errorf("instruction program %s is not the forwarder", keys[actual.ProgramIDIndex])

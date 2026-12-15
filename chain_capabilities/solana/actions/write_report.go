@@ -524,7 +524,7 @@ func (wr *WriteReport) fetchPriorTx(ctx context.Context, request *solcap.WriteRe
 	if reply.Meta != nil {
 		loaded = reply.Meta.LoadedAddresses
 	}
-	if mismatchErr := verifyPriorTxMatchesExpected(msg, loaded, expected); mismatchErr != nil {
+	if mismatchErr := verifyPriorTxMatchesExpected(reply.Version, msg, loaded, expected); mismatchErr != nil {
 		return &priorTxLimit{sig: sig, mismatch: mismatchErr.Error()}, nil
 	}
 

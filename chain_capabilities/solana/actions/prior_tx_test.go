@@ -77,6 +77,16 @@ func txReplyForInstruction(ix solana.Instruction, limit *uint32, extra ...solana
 	}
 }
 
+// legacyTxReply renders the report instruction led by SetComputeUnitLimit as a legacy transaction,
+// the shape sent by nodes that have not moved to v1 yet.
+func legacyTxReply(limit uint32, extra ...solana.Instruction) *soltypes.GetTransactionReply {
+	cb := computebudget.NewSetComputeUnitLimitInstruction(limit).Build()
+	reply := txReplyForInstruction(testExpectedReportIx(), nil, append([]solana.Instruction{cb}, extra...)...)
+	reply.Version = soltypes.LegacyTransactionVersion
+	reply.Transaction.AsParsedTransaction.Message.TransactionConfig = soltypes.TransactionConfig{}
+	return reply
+}
+
 func replyMessage(r *soltypes.GetTransactionReply) soltypes.Message {
 	return r.Transaction.AsParsedTransaction.Message
 }
@@ -88,7 +98,7 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 	t.Run("exact match passes, also with a different transmitter", func(t *testing.T) {
 		t.Parallel()
 		reply := txReplyForInstruction(testExpectedReportIx(), &limit)
-		require.NoError(t, verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
+		require.NoError(t, verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
 
 		// swap the transmitter key for a throwaway one
 		other := solana.PublicKey{0x99}
@@ -97,7 +107,7 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 				reply.Transaction.AsParsedTransaction.Message.AccountKeys[i] = soltypes.PublicKey(other)
 			}
 		}
-		require.NoError(t, verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
+		require.NoError(t, verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
 	})
 
 	t.Run("read-only flag on a writable receiver account is rejected", func(t *testing.T) {
@@ -105,7 +115,7 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		ix := testExpectedReportIx()
 		ix.AccountValues[1].IsWritable = false
 		reply := txReplyForInstruction(ix, &limit)
-		err := verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
+		err := verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
 		require.ErrorContains(t, err, "flags differ")
 	})
 
@@ -113,8 +123,8 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		t.Parallel()
 		extra := solana.NewInstruction(solana.SystemProgramID, solana.AccountMetaSlice{}, []byte{0xFF})
 		reply := txReplyForInstruction(testExpectedReportIx(), &limit, extra)
-		err := verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
-		require.ErrorContains(t, err, "expected exactly 1")
+		err := verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
+		require.ErrorContains(t, err, "more than one instruction")
 	})
 
 	t.Run("different instruction data (e.g. another signature set) still matches", func(t *testing.T) {
@@ -122,15 +132,29 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		ix := testExpectedReportIx()
 		ix.DataBytes = []byte("same report, different signatures")
 		reply := txReplyForInstruction(ix, &limit)
-		require.NoError(t, verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
+		require.NoError(t, verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
 	})
 
-	t.Run("ComputeBudget instruction next to the report is rejected", func(t *testing.T) {
+	t.Run("v1: ComputeBudget instruction next to the report is rejected", func(t *testing.T) {
 		t.Parallel()
 		cb := computebudget.NewSetComputeUnitLimitInstruction(limit).Build()
 		reply := txReplyForInstruction(testExpectedReportIx(), nil, cb)
-		err := verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
-		require.ErrorContains(t, err, "expected exactly 1")
+		err := verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
+		require.ErrorContains(t, err, "more than one instruction")
+	})
+
+	t.Run("legacy: ComputeBudget instructions next to the report are accepted", func(t *testing.T) {
+		t.Parallel()
+		reply := legacyTxReply(limit)
+		require.NoError(t, verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
+	})
+
+	t.Run("legacy: another non-ComputeBudget instruction is rejected", func(t *testing.T) {
+		t.Parallel()
+		extra := solana.NewInstruction(solana.SystemProgramID, solana.AccountMetaSlice{}, []byte{0xFF})
+		reply := legacyTxReply(limit, extra)
+		err := verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
+		require.ErrorContains(t, err, "more than one instruction")
 	})
 
 	t.Run("different account key is rejected", func(t *testing.T) {
@@ -138,7 +162,7 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		ix := testExpectedReportIx()
 		ix.AccountValues[3].PublicKey = solana.PublicKey{0x77}
 		reply := txReplyForInstruction(ix, &limit)
-		err := verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
+		err := verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
 		require.ErrorContains(t, err, "differs from expected")
 	})
 
@@ -146,14 +170,14 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		t.Parallel()
 		ix := solana.NewInstruction(solana.PublicKey{0x55}, testExpectedReportIx().AccountValues, testExpectedReportIx().DataBytes)
 		reply := txReplyForInstruction(ix, &limit)
-		err := verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
+		err := verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
 		require.ErrorContains(t, err, "not the forwarder")
 	})
 
 	t.Run("no instructions is rejected", func(t *testing.T) {
 		t.Parallel()
 		msg := soltypes.Message{AccountKeys: soltypes.PublicKeySlice{soltypes.PublicKey(testTransmitter)}}
-		require.ErrorContains(t, verifyPriorTxMatchesExpected(msg, soltypes.LoadedAddresses{}, testExpectedReportIx()), "expected exactly 1")
+		require.ErrorContains(t, verifyPriorTxMatchesExpected(firstVersionWithInlineConfig, msg, soltypes.LoadedAddresses{}, testExpectedReportIx()), "no report instruction")
 	})
 }
 
@@ -200,6 +224,15 @@ func TestAssessFailedTransmission_PriorTxVerification(t *testing.T) {
 		t.Parallel()
 		d := newWR(t, txReplyForInstruction(testExpectedReportIx(), &high)).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
 		require.False(t, d.retry)
+	})
+
+	t.Run("legacy tx from a not-yet-migrated node: limit is read from the ComputeBudget instruction", func(t *testing.T) {
+		t.Parallel()
+		d := newWR(t, legacyTxReply(300_000)).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
+		require.False(t, d.retry)
+
+		d = newWR(t, legacyTxReply(100_000)).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
+		require.True(t, d.retry)
 	})
 
 	v1Reply := func(limit *uint32) *soltypes.GetTransactionReply {
