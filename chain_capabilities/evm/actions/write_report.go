@@ -171,7 +171,7 @@ func (e *WriteReport) executeWriteReport(ctx context.Context, request *evm.Write
 		}
 		return reply, e.meteringFromReply(ctx, metadata, reply, transmissionOutcomeFromState(contracts.TransmissionStateSucceeded)), nil
 	case contracts.TransmissionStateInvalidReceiver:
-		txHash, err := txHashRetriever.GetFailedTransmissionHash(ctx)
+		txHash, _, err := txHashRetriever.GetFailedTransmissionHash(ctx, true)
 		if err != nil {
 			if errors.Is(err, ErrUnexpectedSuccessfulTransmission) {
 				monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport unexpected successful transmission", err.Error()))
@@ -270,7 +270,7 @@ func (e *WriteReport) executeWriteReport(ctx context.Context, request *evm.Write
 		txHash := &transactionResult.TxHash
 		// if this is a re-attempt find the original failed tx hash
 		if queuePosition > 0 {
-			originalTxHash, err := txHashRetriever.GetFailedTransmissionHash(ctx)
+			originalTxHash, _, err := txHashRetriever.GetFailedTransmissionHash(ctx, true)
 			if err != nil {
 				if errors.Is(err, ErrUnexpectedSuccessfulTransmission) {
 					monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport unexpected successful transmission", err.Error()))
@@ -336,11 +336,9 @@ func (e *WriteReport) pollTransmissionInfo(
 	// stageCtx bounds the per-iteration log and tx lookups made while the transmission is in a
 	// failed state, so a lookup cannot hold the loop past this node's slot and delay its own
 	// transmission attempt.
-	stageCtx, cancelStage := context.WithTimeout(ctx, delay)
 	deltaStagePassed := false
 	hadSuccessfulPoll := false
 	defer func() {
-		cancelStage()
 		stageTimer.Stop()
 		if ctx.Err() != nil {
 			e.lggr.Infow("Timed out before a valid transmission state was found")
@@ -369,7 +367,7 @@ func (e *WriteReport) pollTransmissionInfo(
 			case contracts.TransmissionStateFailed:
 				// Single attempt bounded by the stage deadline: the poll loop itself is the retry,
 				// and a retrying lookup (up to 60s) would overrun the stage timer.
-				priorTxHash, count, err := txHashRetriever.PeekFailedTransmissionHashWithCount(stageCtx)
+				priorTxHash, count, err := txHashRetriever.GetFailedTransmissionHash(ctx, false)
 				if err != nil {
 					e.lggr.Debugw("Failed to get tx hash and attempt count during polling", "error", err)
 				} else if count >= queuePosition {
@@ -378,7 +376,7 @@ func (e *WriteReport) pollTransmissionInfo(
 						"failedAttemptCount", count,
 					)
 					return lastValidInfo, nil
-				} else if e.priorAttemptHadSufficientGas(stageCtx, request, *priorTxHash) {
+				} else if e.priorAttemptHadSufficientGas(ctx, request, *priorTxHash) {
 					// A retry would not deliver more gas than the failed attempt had, so none of the
 					// previous nodes will resend this transmission and we can stop polling early.
 					// The authoritative decision is made after polling (see assessFailedTransmission).
@@ -462,7 +460,7 @@ type failedTransmissionDecision struct {
 // disableGasLimitCheck (chains that don't honor a per-tx gas limit) the failed attempt is
 // treated as having had sufficient gas and is never retried.
 func (e *WriteReport) assessFailedTransmission(ctx context.Context, request *evm.WriteReportRequest, transmissionInfo contracts.TransmissionInfo, txHashRetriever TxHashRetriever, telemetryContext monitoring.TelemetryContext) (failedTransmissionDecision, error) {
-	priorTxHash, err := txHashRetriever.GetFailedTransmissionHash(ctx)
+	priorTxHash, _, err := txHashRetriever.GetFailedTransmissionHash(ctx, true)
 	if err != nil {
 		if errors.Is(err, ErrUnexpectedSuccessfulTransmission) {
 			monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport unexpected successful transmission", err.Error()))
@@ -846,18 +844,14 @@ const failedToRetrieveTxHashErrorMessage = "failed to retrieve tx hash for repor
 
 // fetchAndParseLogs retrieves ReportProcessed logs with retry logic and parses them into logDetails.
 // Returns an error if no logs are found or if any log data is malformed.
-func (thr *TxHashRetriever) fetchAndParseLogs(ctx context.Context) (logDetailsList, error) {
-	logs, err := capcommon.WithPollingRetry(ctx, thr.lggr, thr.queryLogs)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", failedToRetrieveTxHashErrorMessage, err)
+func (thr *TxHashRetriever) fetchAndParseLogs(ctx context.Context, retry bool) (logDetailsList, error) {
+	var logs []*evmtypes.Log
+	var err error
+	if retry {
+		logs, err = capcommon.WithPollingRetry(ctx, thr.lggr, thr.queryLogs)
+	} else {
+		logs, err = thr.queryLogs(ctx)
 	}
-	return thr.parseLogs(logs)
-}
-
-// fetchAndParseLogsOnce is fetchAndParseLogs with a single lookup attempt and no retries. It is
-// meant for callers that already poll, so that the lookup cannot outlast the caller's deadline.
-func (thr *TxHashRetriever) fetchAndParseLogsOnce(ctx context.Context) (logDetailsList, error) {
-	logs, err := thr.queryLogs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", failedToRetrieveTxHashErrorMessage, err)
 	}
@@ -894,7 +888,7 @@ func (thr *TxHashRetriever) parseLogs(logs []*evmtypes.Log) (logDetailsList, err
 // If multiple logs exist, it searches for one with IsSuccess=true.
 // Returns an error if no successful transmission is found or if any log data is malformed.
 func (thr *TxHashRetriever) GetSuccessfulTransmissionHash(ctx context.Context) (*evmtypes.Hash, error) {
-	details, err := thr.fetchAndParseLogs(ctx)
+	details, err := thr.fetchAndParseLogs(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -913,34 +907,16 @@ func (thr *TxHashRetriever) GetSuccessfulTransmissionHash(ctx context.Context) (
 // GetFailedTransmissionHash finds and returns the hash of the earliest failed transmission.
 // Returns the oldest log (by block number) for consensus consistency across nodes.
 // Returns an error if any log has IsSuccess=true (unexpected success) or if any log data is malformed.
-func (thr *TxHashRetriever) GetFailedTransmissionHash(ctx context.Context) (*evmtypes.Hash, error) {
-	details, count, err := thr.GetFailedTransmissionHashWithCount(ctx)
-	if err != nil {
-		return nil, err
-	}
-	_ = count // Count is available but not needed for this method
-	return details, nil
-}
-
-// GetFailedTransmissionHashWithCount finds and returns the hash of the earliest failed transmission along with the total count.
-// Returns the oldest log (by block number) for consensus consistency across nodes.
-// Returns an error if any log has IsSuccess=true (unexpected success) or if any log data is malformed.
-func (thr *TxHashRetriever) GetFailedTransmissionHashWithCount(ctx context.Context) (*evmtypes.Hash, int, error) {
-	details, err := thr.fetchAndParseLogs(ctx)
+func (thr *TxHashRetriever) GetFailedTransmissionHash(ctx context.Context, retry bool) (*evmtypes.Hash, int, error) {
+	details, err := thr.fetchAndParseLogs(ctx, retry)
 	if err != nil {
 		return nil, 0, err
 	}
-	return thr.earliestFailed(details)
-}
-
-// PeekFailedTransmissionHashWithCount is GetFailedTransmissionHashWithCount with a single lookup
-// attempt and no retries, for use inside a polling loop that bounds each iteration by a deadline.
-func (thr *TxHashRetriever) PeekFailedTransmissionHashWithCount(ctx context.Context) (*evmtypes.Hash, int, error) {
-	details, err := thr.fetchAndParseLogsOnce(ctx)
+	txHash, count, err := thr.earliestFailed(details)
 	if err != nil {
 		return nil, 0, err
 	}
-	return thr.earliestFailed(details)
+	return txHash, count, nil
 }
 
 // earliestFailed returns the hash of the earliest failed transmission in details along with the
