@@ -454,12 +454,12 @@ func (wr *WriteReport) assessFailedTransmission(
 		var err error
 		prior, err = wr.fetchPriorTx(ctx, request, transmissionInfo.Signature)
 		if err != nil {
-			wr.lggr.Warnw("Failed to fetch the prior failed transmission tx, treating the failure as genuine",
+			wr.lggr.Warnw("Failed to fetch the prior failed transmission tx - retrying",
 				"error", err.Error(),
 				"signature", transmissionInfo.Signature.String(),
 				"requestedComputeUnitLimit", requestedComputeLimit,
 			)
-			return failedTransmissionDecision{}
+			return failedTransmissionDecision{retry: true}
 		}
 	}
 	priorTxComputeLimit := prior.limit

@@ -1,8 +1,6 @@
 package actions
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 
 	"github.com/gagliardetto/solana-go"
@@ -26,33 +24,16 @@ func verifyPriorTxMatchesExpected(msg soltypes.Message, loaded soltypes.LoadedAd
 		keys = append(keys, solana.PublicKey(k))
 	}
 
-	var actual *soltypes.CompiledInstruction
-	for i := range msg.Instructions {
-		ix := &msg.Instructions[i]
-		if int(ix.ProgramIDIndex) >= len(msg.AccountKeys) {
-			return fmt.Errorf("instruction program id index %d out of range", ix.ProgramIDIndex)
-		}
-		if keys[ix.ProgramIDIndex].Equals(solana.ComputeBudget) {
-			continue
-		}
-		if actual != nil {
-			return errors.New("transaction has more than one non-ComputeBudget instruction")
-		}
-		actual = ix
+	// The node submits the report as a single-instruction v1 transaction (the compute limit is an inline config)
+	if len(msg.Instructions) != 1 {
+		return fmt.Errorf("transaction has %d instructions, expected exactly 1", len(msg.Instructions))
 	}
-	if actual == nil {
-		return errors.New("transaction has no report instruction")
+	actual := &msg.Instructions[0]
+	if int(actual.ProgramIDIndex) >= len(msg.AccountKeys) {
+		return fmt.Errorf("instruction program id index %d out of range", actual.ProgramIDIndex)
 	}
 	if !keys[actual.ProgramIDIndex].Equals(expected.ProgramID()) {
 		return fmt.Errorf("instruction program %s is not the forwarder", keys[actual.ProgramIDIndex])
-	}
-
-	expectedData, err := expected.Data()
-	if err != nil {
-		return fmt.Errorf("failed to encode expected instruction data: %w", err)
-	}
-	if !bytes.Equal(actual.Data, expectedData) {
-		return errors.New("instruction data differs from the expected report payload")
 	}
 
 	expectedAccounts := expected.Accounts()

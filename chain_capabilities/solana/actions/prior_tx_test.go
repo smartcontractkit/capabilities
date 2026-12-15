@@ -42,14 +42,10 @@ func testExpectedReportIx() *solana.GenericInstruction {
 	)
 }
 
-// txReplyForInstruction renders ixs as a legacy transaction (optionally led by SetComputeUnitLimit)
-// in the shape GetTransaction returns it.
+// txReplyForInstruction renders ix (plus extra) as a v1 transaction in the shape GetTransaction
+// returns it; limit, if set, is the inline compute unit limit (v1 has no ComputeBudget instruction).
 func txReplyForInstruction(ix solana.Instruction, limit *uint32, extra ...solana.Instruction) *soltypes.GetTransactionReply {
-	var ixs []solana.Instruction
-	if limit != nil {
-		ixs = append(ixs, computebudget.NewSetComputeUnitLimitInstruction(*limit).Build())
-	}
-	ixs = append(ixs, ix)
+	ixs := []solana.Instruction{ix}
 	ixs = append(ixs, extra...)
 	tx, err := solana.NewTransaction(ixs, solana.Hash{},
 		solana.TransactionPayer(testTransmitter),
@@ -73,8 +69,9 @@ func txReplyForInstruction(ix solana.Instruction, limit *uint32, extra ...solana
 		cix.Accounts = append(cix.Accounts, c.Accounts...)
 		msg.Instructions = append(msg.Instructions, cix)
 	}
+	msg.TransactionConfig = soltypes.TransactionConfig{ComputeUnitLimit: limit}
 	return &soltypes.GetTransactionReply{
-		Version:     soltypes.LegacyTransactionVersion,
+		Version:     firstVersionWithInlineConfig,
 		Meta:        &soltypes.TransactionMeta{Fee: 5000},
 		Transaction: &soltypes.TransactionResultEnvelope{AsParsedTransaction: &soltypes.Transaction{Message: msg}},
 	}
@@ -88,7 +85,7 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 	t.Parallel()
 	limit := uint32(300_000)
 
-	t.Run("exact match passes, with a different transmitter and ComputeBudget instructions", func(t *testing.T) {
+	t.Run("exact match passes, also with a different transmitter", func(t *testing.T) {
 		t.Parallel()
 		reply := txReplyForInstruction(testExpectedReportIx(), &limit)
 		require.NoError(t, verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
@@ -117,16 +114,23 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		extra := solana.NewInstruction(solana.SystemProgramID, solana.AccountMetaSlice{}, []byte{0xFF})
 		reply := txReplyForInstruction(testExpectedReportIx(), &limit, extra)
 		err := verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
-		require.ErrorContains(t, err, "more than one")
+		require.ErrorContains(t, err, "expected exactly 1")
 	})
 
-	t.Run("different data is rejected", func(t *testing.T) {
+	t.Run("different instruction data (e.g. another signature set) still matches", func(t *testing.T) {
 		t.Parallel()
 		ix := testExpectedReportIx()
-		ix.DataBytes = []byte("other")
+		ix.DataBytes = []byte("same report, different signatures")
 		reply := txReplyForInstruction(ix, &limit)
+		require.NoError(t, verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx()))
+	})
+
+	t.Run("ComputeBudget instruction next to the report is rejected", func(t *testing.T) {
+		t.Parallel()
+		cb := computebudget.NewSetComputeUnitLimitInstruction(limit).Build()
+		reply := txReplyForInstruction(testExpectedReportIx(), nil, cb)
 		err := verifyPriorTxMatchesExpected(replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
-		require.ErrorContains(t, err, "data differs")
+		require.ErrorContains(t, err, "expected exactly 1")
 	})
 
 	t.Run("different account key is rejected", func(t *testing.T) {
@@ -146,13 +150,10 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		require.ErrorContains(t, err, "not the forwarder")
 	})
 
-	t.Run("no report instruction is rejected", func(t *testing.T) {
+	t.Run("no instructions is rejected", func(t *testing.T) {
 		t.Parallel()
-		msg := soltypes.Message{
-			AccountKeys:  soltypes.PublicKeySlice{soltypes.PublicKey(testTransmitter), soltypes.PublicKey(solana.ComputeBudget)},
-			Instructions: []soltypes.CompiledInstruction{{ProgramIDIndex: 1, Data: []byte{2, 0, 0, 0, 0}}},
-		}
-		require.ErrorContains(t, verifyPriorTxMatchesExpected(msg, soltypes.LoadedAddresses{}, testExpectedReportIx()), "no report instruction")
+		msg := soltypes.Message{AccountKeys: soltypes.PublicKeySlice{soltypes.PublicKey(testTransmitter)}}
+		require.ErrorContains(t, verifyPriorTxMatchesExpected(msg, soltypes.LoadedAddresses{}, testExpectedReportIx()), "expected exactly 1")
 	})
 }
 
@@ -202,10 +203,7 @@ func TestAssessFailedTransmission_PriorTxVerification(t *testing.T) {
 	})
 
 	v1Reply := func(limit *uint32) *soltypes.GetTransactionReply {
-		reply := txReplyForInstruction(testExpectedReportIx(), nil)
-		reply.Version = firstVersionWithInlineConfig
-		reply.Transaction.AsParsedTransaction.Message.TransactionConfig = soltypes.TransactionConfig{ComputeUnitLimit: limit}
-		return reply
+		return txReplyForInstruction(testExpectedReportIx(), limit)
 	}
 
 	t.Run("V1 tx: inline limit is used, ComputeBudget instructions are ignored", func(t *testing.T) {
@@ -218,9 +216,7 @@ func TestAssessFailedTransmission_PriorTxVerification(t *testing.T) {
 		require.True(t, d.retry)
 
 		// spoof: advertises a high limit via a no-op ComputeBudget instruction, inline config is unset
-		spoof := txReplyForInstruction(testExpectedReportIx(), &high)
-		spoof.Version = firstVersionWithInlineConfig
-		// inline config left unset => 0 compute units
+		spoof := txReplyForInstruction(testExpectedReportIx(), nil, computebudget.NewSetComputeUnitLimitInstruction(high).Build())
 		d = newWR(t, spoof).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
 		require.True(t, d.retry)
 	})
@@ -232,9 +228,7 @@ func TestFetchPriorTx_V1InlineLimitWithoutComputeBudgetIx(t *testing.T) {
 	t.Parallel()
 
 	inline := uint32(321_000)
-	reply := txReplyForInstruction(testExpectedReportIx(), nil)
-	reply.Version = firstVersionWithInlineConfig
-	reply.Transaction.AsParsedTransaction.Message.TransactionConfig = soltypes.TransactionConfig{ComputeUnitLimit: &inline}
+	reply := txReplyForInstruction(testExpectedReportIx(), &inline)
 
 	_, found, err := computeUnitLimitFromMessage(replyMessage(reply))
 	require.NoError(t, err)
