@@ -333,9 +333,6 @@ func (e *WriteReport) pollTransmissionInfo(
 	// setup timer so that we can poll until delta stage and alert if this early returned to have some metric for delta stage tweaks
 	attempt := 0
 	stageTimer := time.NewTimer(delay)
-	// stageCtx bounds the per-iteration log and tx lookups made while the transmission is in a
-	// failed state, so a lookup cannot hold the loop past this node's slot and delay its own
-	// transmission attempt.
 	deltaStagePassed := false
 	hadSuccessfulPoll := false
 	defer func() {
@@ -365,8 +362,6 @@ func (e *WriteReport) pollTransmissionInfo(
 			case contracts.TransmissionStateSucceeded, contracts.TransmissionStateInvalidReceiver:
 				return lastValidInfo, nil
 			case contracts.TransmissionStateFailed:
-				// Single attempt bounded by the stage deadline: the poll loop itself is the retry,
-				// and a retrying lookup (up to 60s) would overrun the stage timer.
 				priorTxHash, count, err := txHashRetriever.GetFailedTransmissionHash(ctx, false)
 				if err != nil {
 					e.lggr.Debugw("Failed to get tx hash and attempt count during polling", "error", err)
