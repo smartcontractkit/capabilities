@@ -35,7 +35,10 @@ func verifyPriorTxMatchesExpected(version soltypes.TransactionVersion, msg solty
 		if int(ix.ProgramIDIndex) >= len(msg.AccountKeys) {
 			return fmt.Errorf("instruction program id index %d out of range", ix.ProgramIDIndex)
 		}
-		if version < firstVersionWithInlineConfig && keys[ix.ProgramIDIndex].Equals(solana.ComputeBudget) {
+		if keys[ix.ProgramIDIndex].Equals(solana.ComputeBudget) {
+			if version >= firstVersionWithInlineConfig {
+				return fmt.Errorf("v%d transaction contains a ComputeBudget instruction at index %d; the compute budget is an inline config there", version, i)
+			}
 			continue
 		}
 		if actual != nil {

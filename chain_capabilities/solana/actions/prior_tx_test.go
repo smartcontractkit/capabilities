@@ -140,7 +140,7 @@ func TestVerifyPriorTxMatchesExpected(t *testing.T) {
 		cb := computebudget.NewSetComputeUnitLimitInstruction(limit).Build()
 		reply := txReplyForInstruction(testExpectedReportIx(), nil, cb)
 		err := verifyPriorTxMatchesExpected(reply.Version, replyMessage(reply), reply.Meta.LoadedAddresses, testExpectedReportIx())
-		require.ErrorContains(t, err, "more than one instruction")
+		require.ErrorContains(t, err, "contains a ComputeBudget instruction")
 	})
 
 	t.Run("legacy: ComputeBudget instructions next to the report are accepted", func(t *testing.T) {
