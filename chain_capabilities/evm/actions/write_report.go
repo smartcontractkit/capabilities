@@ -790,16 +790,18 @@ type TxHashRetriever struct {
 
 func NewTxHashRetriever(ctx context.Context, evmService types.EVMService, forwarderClient contracts.CREForwarderClient, lggr logger.Logger,
 	transmissionID contracts.TransmissionID, executionTimestamp time.Time, forwarderLookbackBlocks int64, minBlockTime time.Duration) (TxHashRetriever, error) {
-	anchoredFromBlock, err := getAnchoredFromBlock(ctx, evmService, lggr, executionTimestamp, forwarderLookbackBlocks, minBlockTime)
+	txHashRetriever := TxHashRetriever{lggr: lggr, keystoneForwarderClient: forwarderClient, transmissionID: transmissionID}
+	anchoredFromBlock, err := txHashRetriever.getAnchoredFromBlock(ctx, evmService, lggr, executionTimestamp, forwarderLookbackBlocks, minBlockTime)
 	if err != nil {
 		return TxHashRetriever{}, err
 	}
-	return TxHashRetriever{lggr: lggr, keystoneForwarderClient: forwarderClient, transmissionID: transmissionID, anchoredFromBlock: anchoredFromBlock}, nil
+	txHashRetriever.anchoredFromBlock = anchoredFromBlock
+	return txHashRetriever, nil
 }
 
 // getAnchoredFromBlock returns the fixed block a request's ReportProcessed lookups start from:
 // derived from executionTimestamp when minBlockTime is set, else forwarderLookbackBlocks behind latest.
-func getAnchoredFromBlock(ctx context.Context, evmService types.EVMService, lggr logger.Logger,
+func (thr *TxHashRetriever) getAnchoredFromBlock(ctx context.Context, evmService types.EVMService, lggr logger.Logger,
 	executionTimestamp time.Time, forwarderLookbackBlocks int64, minBlockTime time.Duration) (*big.Int, error) {
 	latest, err := capcommon.WithQuickRetry(ctx, lggr, func(ctx context.Context) (*evmtypes.HeaderByNumberReply, error) {
 		return evmService.HeaderByNumber(ctx, evmtypes.HeaderByNumberRequest{Number: big.NewInt(rpc.LatestBlockNumber.Int64())})
