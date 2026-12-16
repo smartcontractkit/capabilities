@@ -3,12 +3,12 @@
 package mocks
 
 import (
+	big "math/big"
+
 	common "github.com/ethereum/go-ethereum/common"
 	chain_capabilitiesevm "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm"
 
 	context "context"
-
-	big "math/big"
 
 	contracts "github.com/smartcontractkit/capabilities/chain_capabilities/evm/internal/contracts"
 
