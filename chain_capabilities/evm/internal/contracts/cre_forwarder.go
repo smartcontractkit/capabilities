@@ -10,7 +10,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
@@ -96,8 +95,7 @@ const (
 	// for production reports on mainnet; operators may override it per chain via config.
 	DefaultForwarderGasOverheadMargin uint64 = 40_000
 
-	LatestBlock           = -2 // PLEX-1524 - Use constant defined by EVM types once it's ready.
-	DefaultLookbackBlocks = 100
+	LatestBlock = -2 // PLEX-1524 - Use constant defined by EVM types once it's ready.
 )
 
 // ForwarderGasOverhead returns the total gas consumed between the gas limit set on the
@@ -121,38 +119,20 @@ func NewCREForwarderCodec() (CREForwarderCodec, error) {
 	}, nil
 }
 
-func NewCREForwarderClient(EVMService types.EVMService, forwarderAddress common.Address, forwarderLookbackBlocks int64, lggr logger.Logger) (CREForwarderClient, error) {
+func NewCREForwarderClient(EVMService types.EVMService, forwarderAddress common.Address, lggr logger.Logger) (CREForwarderClient, error) {
 	codec, err := NewCREForwarderCodec()
 	if err != nil {
 		return nil, err
 	}
-	if forwarderLookbackBlocks <= 0 {
-		lggr.Debugf("forwarderLookbackBlocks is set to a zero/negative value %d, using default value of %d.", forwarderLookbackBlocks, DefaultLookbackBlocks)
-		forwarderLookbackBlocks = DefaultLookbackBlocks
-	}
 	return &creForwarderClient{
-		evmService:              EVMService,
-		forwarderCodec:          codec,
-		forwarderAddress:        forwarderAddress,
-		forwarderLookbackBlocks: forwarderLookbackBlocks,
-		logger:                  lggr,
+		evmService:       EVMService,
+		forwarderCodec:   codec,
+		forwarderAddress: forwarderAddress,
+		logger:           lggr,
 	}, nil
 }
 
-func (cfclient *creForwarderClient) GetReportProcessedEvents(ctx context.Context, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte) ([]*evmtypes.Log, error) {
-	latest, err := cfclient.evmService.HeaderByNumber(ctx, evmtypes.HeaderByNumberRequest{Number: big.NewInt(rpc.LatestBlockNumber.Int64())})
-	if err != nil {
-		return nil, err
-	}
-	if latest.Header == nil {
-		return nil, fmt.Errorf("latest block header is nil")
-	}
-	sub := big.NewInt(cfclient.forwarderLookbackBlocks)
-	fromBlock := new(big.Int).Sub(latest.Header.Number, sub)
-	if fromBlock.Sign() == -1 {
-		fromBlock = big.NewInt(0)
-	}
-
+func (cfclient *creForwarderClient) GetReportProcessedEvents(ctx context.Context, fromBlock *big.Int, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte) ([]*evmtypes.Log, error) {
 	filterQuery := evmtypes.FilterQuery{
 		Addresses: []evmtypes.Address{evmtypes.Address(cfclient.forwarderAddress.Bytes())},
 		Topics: [][]evmtypes.Hash{
@@ -183,7 +163,7 @@ func padBytes2ToBytes32(b2 [2]byte) common.Hash {
 type CREForwarderClient interface {
 	GetTransmissionInfo(ctx context.Context, transmissionID TransmissionID) (TransmissionInfo, error)
 	InvokeOnReport(ctx context.Context, receiverAddress common.Address, report *workflowpb.ReportResponse, gasConfig *evmcap.GasConfig) (*evmtypes.TransactionResult, error)
-	GetReportProcessedEvents(ctx context.Context, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte) ([]*evmtypes.Log, error)
+	GetReportProcessedEvents(ctx context.Context, fromBlock *big.Int, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte) ([]*evmtypes.Log, error)
 }
 
 type CREForwarderCodec interface {
@@ -198,11 +178,10 @@ func (cfc *creForwarderCodecImpl) GetReportProcessedTopicHash() evmtypes.Hash {
 }
 
 type creForwarderClient struct {
-	evmService              types.EVMService
-	forwarderCodec          CREForwarderCodec
-	forwarderAddress        common.Address
-	forwarderLookbackBlocks int64
-	logger                  logger.Logger
+	evmService       types.EVMService
+	forwarderCodec   CREForwarderCodec
+	forwarderAddress common.Address
+	logger           logger.Logger
 }
 
 func (cfclient *creForwarderClient) InvokeOnReport(ctx context.Context, receiverAddress common.Address, report *workflowpb.ReportResponse, gasConfig *evmcap.GasConfig) (*evmtypes.TransactionResult, error) {

@@ -53,7 +53,8 @@ type EVM struct {
 	ReceiverGasMinimum       uint64
 	forwarderGasOverhead     uint64
 	disableGasLimitCheck     bool
-	LookbackBlocks           uint64
+	forwarderLookbackBlocks  int64
+	minBlockTime             time.Duration
 
 	lggr              logger.SugaredLogger
 	beholderProcessor beholder.ProtoProcessor
@@ -80,9 +81,15 @@ func NewEVM(cfg config.Config, evmService types.EVMService, lggr logger.Logger, 
 		return &EVM{}, caperrors.NewPublicSystemError(errors.New("keystone forwarder address is not set"), caperrors.FailedPrecondition)
 	}
 
-	kfc, err := contracts.NewCREForwarderClient(evmService, keystoneForwarderAddress, cfg.ForwarderLookbackBlocks, lggr)
+	kfc, err := contracts.NewCREForwarderClient(evmService, keystoneForwarderAddress, lggr)
 	if err != nil {
 		return &EVM{}, caperrors.NewPublicSystemError(err, caperrors.Internal)
+	}
+
+	forwarderLookbackBlocks := cfg.ForwarderLookbackBlocks
+	if forwarderLookbackBlocks <= 0 {
+		lggr.Debugf("forwarderLookbackBlocks is set to a zero/negative value %d, using default value of %d.", forwarderLookbackBlocks, DefaultLookbackBlocks)
+		forwarderLookbackBlocks = DefaultLookbackBlocks
 	}
 
 	e := &EVM{
@@ -92,6 +99,8 @@ func NewEVM(cfg config.Config, evmService types.EVMService, lggr logger.Logger, 
 		ReceiverGasMinimum:       cfg.ReceiverGasMinimum,
 		forwarderGasOverhead:     contracts.ForwarderGasOverhead(cfg.ForwarderGasOverheadMargin),
 		disableGasLimitCheck:     cfg.DisableGasLimitCheck,
+		forwarderLookbackBlocks:  forwarderLookbackBlocks,
+		minBlockTime:             cfg.MinBlockTime,
 		lggr:                     logger.Sugared(lggr),
 		beholderProcessor:        beholderProcessor,
 		messageBuilder:           messageBuilder,
