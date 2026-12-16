@@ -14,6 +14,9 @@ type Config struct {
 	LogTriggerLimitQueryLogSize     uint64        `json:"logTriggerLimitQueryLogSize"`
 	CREForwarderAddress             string        `json:"creForwarderAddress"`
 	ForwarderLookbackBlocks         int64         `json:"forwarderLookbackBlocks"` // defines how many blocks back to search for the ReportProcessed event (default 100).
+	// MinBlockTime is the fastest block time the chain can produce. When set, the ReportProcessed search
+	// starts from a block anchored to the request's execution timestamp instead of forwarderLookbackBlocks.
+	MinBlockTime time.Duration `json:"minBlockTime"`
 	// The minimum amount of gas that the receiver contract must get to process the forwarder report. This is the default value used when the user doesn't specify a gas limit when invoking WriteReport.
 	ReceiverGasMinimum uint64 `json:"receiverGasMinimum"`
 	// Safety margin, in gas, added on top of the forwarder contract's internal gas reservation

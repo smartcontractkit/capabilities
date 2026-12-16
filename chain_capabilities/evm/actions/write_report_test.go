@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
@@ -96,7 +97,7 @@ func expectFailedTransmissionEvent(t *testing.T, mockForwarderClient *mocks.CREF
 	t.Helper()
 
 	mockForwarderClient.EXPECT().
-		GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*evmtypes.Log{{TxHash: txHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
 }
 
@@ -104,7 +105,7 @@ func expectSuccessfulTransmissionEvent(t *testing.T, mockForwarderClient *mocks.
 	t.Helper()
 
 	mockForwarderClient.EXPECT().
-		GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*evmtypes.Log{{TxHash: txHash, Data: successLogData(), BlockNumber: big.NewInt(100)}}, nil)
 }
 
@@ -131,15 +132,16 @@ func TestAssessFailedTransmission_TxGasCheck(t *testing.T) {
 		mockForwarderClient := mocks.NewCREForwarderClient(t)
 		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
 		mockEVMService := mocks2.NewEVMService(t)
+		expectLatestHeader(mockEVMService)
 		mockEVMService.EXPECT().
 			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
 			Return(&evmtypes.Transaction{Gas: priorTxGas}, nil)
 		wr := newWriteReport()
 		wr.EVMService = mockEVMService
-		return wr, NewTxHashRetriever(mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
+		return wr, newTestTxHashRetriever(t, mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
 	}
 	// writeReport + retriever whose prior failed tx exists but its gas cannot be fetched.
 	newWriteReportWithUnfetchableTxGas := func(t *testing.T) (*WriteReport, TxHashRetriever) {
@@ -147,15 +149,16 @@ func TestAssessFailedTransmission_TxGasCheck(t *testing.T) {
 		mockForwarderClient := mocks.NewCREForwarderClient(t)
 		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
 		mockEVMService := mocks2.NewEVMService(t)
+		expectLatestHeader(mockEVMService)
 		mockEVMService.EXPECT().
 			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
 			Return(nil, errors.New("tx not found"))
 		wr := newWriteReport()
 		wr.EVMService = mockEVMService
-		return wr, NewTxHashRetriever(mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
+		return wr, newTestTxHashRetriever(t, mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
 	}
 
 	t.Run("prior tx used less gas than requested => retry (attack case)", func(t *testing.T) {
@@ -227,9 +230,9 @@ func TestAssessFailedTransmission_TxGasCheck(t *testing.T) {
 		mockForwarderClient := mocks.NewCREForwarderClient(t)
 		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
-		retriever := NewTxHashRetriever(mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
 		request := &evm.WriteReportRequest{GasConfig: &evm.GasConfig{GasLimit: requestedGasLimit}}
 		decision, err := wr.assessFailedTransmission(t.Context(), request, contracts.TransmissionInfo{
 			State:    contracts.TransmissionStateFailed,
@@ -737,7 +740,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 		// Will be retried until context timeout
 		expectedError := "Error getting report emitted log"
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(nil, errors.New(expectedError))
 
 		fixture := newWriteReportTestFixture(t)
@@ -905,7 +908,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 		// Force TxHashRetriever.GetFailedTransmissionHash() to fail - will be retried until context timeout
 		expectedErr := "error getting report emitted log"
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(nil, errors.New(expectedErr))
 
 		_, err := service.WriteReport(ctx, fixture.metadata, fixture.request)
@@ -1032,7 +1035,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 
 				txHash := evmtypes.Hash(test.RandomBytes(32))
 				mockForwarderClient.EXPECT().
-					GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return([]*evmtypes.Log{{TxHash: txHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
 
 				// Prior tx carried exactly the requested gas limit => genuine revert, no retry.
@@ -1108,7 +1111,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 		// post-retry success lookup must fall through to the success event expectation below.
 		priorFailedTxHash := evmtypes.Hash(test.RandomBytes(32))
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]*evmtypes.Log{{TxHash: priorFailedTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil).
 			Times(1)
 		evmServiceMock.EXPECT().
@@ -1509,7 +1512,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 			Once()
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(nil, errors.New("failed to get report processed events"))
 
 		_, err := service.WriteReport(ctx, fixture.metadata, fixture.request)
@@ -1601,7 +1604,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 					receiptTxHash = latestTxHash
 					priorFailedTxHash = latestTxHash
 					mockForwarderClient.EXPECT().
-						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 						Return([]*evmtypes.Log{
 							{TxHash: latestTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)},
 						}, nil)
@@ -1610,7 +1613,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 					receiptTxHash = originalFailedTxHash
 					priorFailedTxHash = originalFailedTxHash
 					mockForwarderClient.EXPECT().
-						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 						Return([]*evmtypes.Log{
 							{TxHash: latestTxHash, Data: failedLogData(), BlockNumber: big.NewInt(200)},
 							{TxHash: originalFailedTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)},
@@ -1698,7 +1701,7 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 					Return(expectedInfo, nil).
 					Once()
 
-				txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+				txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 				info, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, queuePosition, txHashRetriever)
 				require.NoError(t, err)
 				require.Equal(t, expectedInfo.State, info.State)
@@ -1726,7 +1729,7 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 					}, nil).
 					Once()
 
-				txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+				txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 				info, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, queuePosition, txHashRetriever)
 				require.NoError(t, err)
 				require.Equal(t, expectedState, info.State)
@@ -1756,11 +1759,11 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 						{TxHash: evmtypes.Hash(test.RandomBytes(32)), Data: failedLogData(), BlockNumber: big.NewInt(102)},
 					}
 					mockForwarderClient.EXPECT().
-						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 						Return(logs, nil)
 				}
 
-				txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+				txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 				info, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, queuePosition, txHashRetriever)
 				require.NoError(t, err)
 				require.Equal(t, contracts.TransmissionStateFailed, info.State)
@@ -1792,16 +1795,17 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 				// a retry would not deliver more gas, so polling stops without waiting.
 				priorTxHash := evmtypes.Hash(test.RandomBytes(32))
 				mockForwarderClient.EXPECT().
-					GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
 				mockEVMService := mocks2.NewEVMService(t)
+				expectLatestHeader(mockEVMService)
 				mockEVMService.EXPECT().
 					GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
 					Return(&evmtypes.Transaction{Gas: requestedGasLimit}, nil)
 				wr.EVMService = mockEVMService
 
 				start := time.Now()
-				txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+				txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 				info, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, queuePosition, txHashRetriever)
 				require.NoError(t, err)
 				require.Equal(t, contracts.TransmissionStateFailed, info.State)
@@ -1833,12 +1837,13 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 		// polling keeps waiting for the delta stage.
 		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]*evmtypes.Log{
 				{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)},
 			}, nil).
 			Maybe()
 		mockEVMService := mocks2.NewEVMService(t)
+		expectLatestHeader(mockEVMService)
 		mockEVMService.EXPECT().
 			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
 			Return(&evmtypes.Transaction{Gas: requestedGasLimit - 100_000}, nil).
@@ -1846,7 +1851,7 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 		wr.EVMService = mockEVMService
 
 		start := time.Now()
-		txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		info, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, queuePosition, txHashRetriever)
 		require.NoError(t, err)
 		require.Equal(t, contracts.TransmissionStateFailed, info.State)
@@ -1872,7 +1877,7 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 			Once()
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]*evmtypes.Log{
 				{TxHash: evmtypes.Hash(test.RandomBytes(32)), Data: failedLogData(), BlockNumber: big.NewInt(100)},
 				{TxHash: evmtypes.Hash(test.RandomBytes(32)), Data: failedLogData(), BlockNumber: big.NewInt(101)},
@@ -1880,7 +1885,7 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 			Once()
 
 		start := time.Now()
-		txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		info, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, queuePosition, txHashRetriever)
 		require.NoError(t, err)
 		require.Equal(t, contracts.TransmissionStateFailed, info.State)
@@ -1920,7 +1925,7 @@ func TestPollTransmissionInfo_RaceConditions(t *testing.T) {
 			}).
 			Maybe()
 
-		txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		info, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, 1, txHashRetriever)
 		require.NoError(t, err)
 		require.True(t, chainStateUpdated.Load(), "state should have changed before stage timer returned")
@@ -1943,7 +1948,7 @@ func TestPollTransmissionInfo_RaceConditions(t *testing.T) {
 			}).
 			Maybe()
 
-		txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		txHashRetriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		_, err := wr.pollTransmissionInfo(ctx, request, monitoring.TelemetryContext{}, transmissionID, 2, txHashRetriever)
 		require.Greater(t, rpcCalls.Load(), int64(0))
 		require.Error(t, err)
@@ -1958,6 +1963,7 @@ func TestExecuteWriteReport_RaceConditionDuplicateInvocations(t *testing.T) {
 
 	testLogger := logger.Test(t)
 	mockEVMService := mocks2.NewEVMService(t)
+	expectLatestHeader(mockEVMService)
 	sharedForwarder := mocks.NewCREForwarderClient(t)
 
 	mockEVMService.EXPECT().
@@ -2048,7 +2054,7 @@ func TestExecuteWriteReport_RaceConditionDuplicateInvocations(t *testing.T) {
 		}).
 		Once()
 	sharedForwarder.EXPECT().
-		GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*evmtypes.Log{{
 			TxHash:      evmtypes.Hash(test.RandomBytes(32)),
 			Data:        successLogData(),
@@ -2176,6 +2182,7 @@ func TestFetchTransactionReceiptAndCreateReplyL1FeeFeatureFlag(t *testing.T) {
 
 			lggr := logger.Test(t)
 			mockEVMService := mocks2.NewEVMService(t)
+			expectLatestHeader(mockEVMService)
 			txHash := evmtypes.Hash(test.RandomBytes(32))
 			receipt := evmtypes.Receipt{
 				Status:            1,
@@ -2343,6 +2350,7 @@ func TestReplyFromReceiptBlockTimestamp(t *testing.T) {
 
 			lggr := logger.Test(t)
 			mockEVMService := mocks2.NewEVMService(t)
+			expectLatestHeader(mockEVMService)
 			txHash := evmtypes.Hash(test.RandomBytes(32))
 			receipt := evmtypes.Receipt{
 				Status:            1,
@@ -2398,6 +2406,8 @@ func TestReplyFromReceiptBlockTimestamp_NilLimiterOmitsTimestamp(t *testing.T) {
 	t.Parallel()
 
 	mockEVMService := mocks2.NewEVMService(t)
+
+	expectLatestHeader(mockEVMService)
 	txHash := evmtypes.Hash(test.RandomBytes(32))
 	mockEVMService.EXPECT().
 		GetTransactionReceipt(mock.Anything, evmtypes.GeTransactionReceiptRequest{Hash: txHash, IsExternal: false}).
@@ -2449,6 +2459,7 @@ func TestWriteReportBlockTimestamp_FeatureFlagWiring(t *testing.T) {
 
 			lggr := logger.Test(t)
 			evmServiceMock := mocks2.NewEVMService(t)
+			expectLatestHeader(evmServiceMock)
 			mockForwarderClient := mocks.NewCREForwarderClient(t)
 			var peerID p2ptypes.PeerID
 			peerID[0] = 0x01
@@ -2518,6 +2529,7 @@ func TestReplyFromReceipt_ReceiptErrorIncludesTxHash(t *testing.T) {
 
 	lggr := logger.Test(t)
 	mockEVMService := mocks2.NewEVMService(t)
+	expectLatestHeader(mockEVMService)
 
 	// Deterministic hash so the exact hex rendering can be asserted.
 	var txHash evmtypes.Hash
@@ -2720,6 +2732,7 @@ func TestWriteReport_RevertReceiptFetchFailsReturnsUserError(t *testing.T) {
 
 func createMocksAndCapability(t *testing.T, lggr logger.Logger) (*mocks2.EVMService, *mocks.CREForwarderClient, *EVM) {
 	mockEVMService := mocks2.NewEVMService(t)
+	expectLatestHeader(mockEVMService)
 	mockForwarderClient := mocks.NewCREForwarderClient(t)
 	mockEVMService.EXPECT().HeaderByNumber(mock.Anything, mock.Anything).Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: big.NewInt(100)}}, nil).Maybe()
 
@@ -3433,10 +3446,10 @@ func TestTxHashRetriever_GetSuccessfulTransmissionHash(t *testing.T) {
 		}}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, transmissionID.Receiver, transmissionID.WorkflowExecutionID, transmissionID.ReportID).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, transmissionID.Receiver, transmissionID.WorkflowExecutionID, transmissionID.ReportID).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		result, err := retriever.GetSuccessfulTransmissionHash(ctx)
 
 		require.NoError(t, err)
@@ -3463,10 +3476,10 @@ func TestTxHashRetriever_GetSuccessfulTransmissionHash(t *testing.T) {
 		}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		result, err := retriever.GetSuccessfulTransmissionHash(ctx)
 
 		require.NoError(t, err)
@@ -3491,10 +3504,10 @@ func TestTxHashRetriever_GetSuccessfulTransmissionHash(t *testing.T) {
 		}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		_, err := retriever.GetSuccessfulTransmissionHash(ctx)
 
 		require.Error(t, err)
@@ -3520,10 +3533,10 @@ func TestTxHashRetriever_GetSuccessfulTransmissionHash(t *testing.T) {
 		}}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		_, err := retriever.GetSuccessfulTransmissionHash(ctx)
 
 		require.Error(t, err)
@@ -3553,10 +3566,10 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 		}}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, transmissionID.Receiver, transmissionID.WorkflowExecutionID, transmissionID.ReportID).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, transmissionID.Receiver, transmissionID.WorkflowExecutionID, transmissionID.ReportID).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		result, err := retriever.GetFailedTransmissionHash(ctx)
 
 		require.NoError(t, err)
@@ -3583,10 +3596,10 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 		}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		result, err := retriever.GetFailedTransmissionHash(ctx)
 
 		require.NoError(t, err)
@@ -3611,10 +3624,10 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 		}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		_, err := retriever.GetFailedTransmissionHash(ctx)
 
 		require.Error(t, err)
@@ -3639,13 +3652,123 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 		}}
 
 		mockForwarderClient.EXPECT().
-			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(logs, nil)
 
-		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
+		retriever := newTestTxHashRetriever(t, mockForwarderClient, testLogger, transmissionID)
 		_, err := retriever.GetFailedTransmissionHash(ctx)
 
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "malformed log data")
 	})
+}
+
+func expectLatestHeader(evmService *mocks2.EVMService) {
+	evmService.EXPECT().
+		HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: big.NewInt(rpc.LatestBlockNumber.Int64())}).
+		Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: big.NewInt(1000)}}, nil).
+		Maybe()
+}
+
+func newTestTxHashRetriever(t *testing.T, forwarderClient contracts.CREForwarderClient, lggr logger.Logger, transmissionID contracts.TransmissionID) TxHashRetriever {
+	t.Helper()
+	evmService := mocks2.NewEVMService(t)
+	expectLatestHeader(evmService)
+	retriever, err := NewTxHashRetriever(t.Context(), evmService, forwarderClient, lggr, transmissionID, time.Time{}, DefaultLookbackBlocks, 0)
+	require.NoError(t, err)
+	return retriever
+}
+
+func TestAnchoredLookbackBlocks(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_800_000_000, 0)
+
+	tests := []struct {
+		name               string
+		executionTimestamp time.Time
+		minBlockTime       time.Duration
+		want               int64
+	}{
+		{"skew margin only", now, 2 * time.Second, 5},
+		{"rounds up partial block", now.Add(-time.Second), 2 * time.Second, 6},
+		{"slow chain", now.Add(-50 * time.Second), 12 * time.Second, 5},
+		{"node clock far behind execution timestamp", now.Add(30 * time.Second), 12 * time.Second, 0},
+		{"capped at max request timeout", now.Add(-time.Hour), 250 * time.Millisecond, 960},
+		{"zero minBlockTime", now, 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, anchoredLookbackBlocks(now, tc.executionTimestamp, tc.minBlockTime))
+		})
+	}
+}
+
+func TestGetAnchoredFromBlock(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name                    string
+		forwarderLookbackBlocks int64
+		minBlockTime            time.Duration
+		executionTimestamp      time.Time
+		latest                  int64
+		want                    int64
+	}{
+		{"static forwarderLookbackBlocks when minBlockTime unset", 10, 0, time.Now(), 100, 90},
+		{"static forwarderLookbackBlocks when execution timestamp is zero", 10, 12 * time.Second, time.Time{}, 100, 90},
+		{"derived from execution timestamp when minBlockTime set", 10, 12 * time.Second, time.Now().Add(-55 * time.Second), 1000, 994},
+		{"floored at genesis", 10, 0, time.Now(), 5, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			evmService := mocks2.NewEVMService(t)
+			evmService.EXPECT().
+				HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: big.NewInt(rpc.LatestBlockNumber.Int64())}).
+				Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: big.NewInt(tc.latest)}}, nil).
+				Once()
+
+			fromBlock, err := (&TxHashRetriever{}).getAnchoredFromBlock(t.Context(), evmService, logger.Test(t), tc.executionTimestamp, tc.forwarderLookbackBlocks, tc.minBlockTime)
+			require.NoError(t, err)
+			require.Equal(t, big.NewInt(tc.want), fromBlock)
+		})
+	}
+
+	t.Run("errors when latest header is nil", func(t *testing.T) {
+		t.Parallel()
+		evmService := mocks2.NewEVMService(t)
+		evmService.EXPECT().
+			HeaderByNumber(mock.Anything, mock.Anything).
+			Return(&evmtypes.HeaderByNumberReply{}, nil).
+			Once()
+
+		_, err := (&TxHashRetriever{}).getAnchoredFromBlock(t.Context(), evmService, logger.Test(t), time.Now(), 10, 0)
+		require.ErrorContains(t, err, "header is nil")
+	})
+}
+
+func TestTxHashRetriever_UsesAnchoredFromBlock(t *testing.T) {
+	t.Parallel()
+	transmissionID := contracts.TransmissionID{
+		Receiver:            common.HexToAddress("0x1234"),
+		WorkflowExecutionID: [32]byte{1, 2, 3},
+		ReportID:            [2]byte{0x00, 0x01},
+	}
+	evmService := mocks2.NewEVMService(t)
+	evmService.EXPECT().
+		HeaderByNumber(mock.Anything, mock.Anything).
+		Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: big.NewInt(1000)}}, nil).
+		Once()
+	mockForwarderClient := mocks.NewCREForwarderClient(t)
+	mockForwarderClient.EXPECT().
+		GetReportProcessedEvents(mock.Anything, big.NewInt(990), transmissionID.Receiver, transmissionID.WorkflowExecutionID, transmissionID.ReportID).
+		Return([]*evmtypes.Log{{TxHash: evmtypes.Hash(test.RandomBytes(32)), BlockNumber: big.NewInt(995), Data: successLogData()}}, nil).
+		Twice()
+
+	retriever, err := NewTxHashRetriever(t.Context(), evmService, mockForwarderClient, logger.Test(t), transmissionID, time.Now(), 10, 0)
+	require.NoError(t, err)
+	for range 2 {
+		_, err = retriever.GetSuccessfulTransmissionHash(t.Context())
+		require.NoError(t, err)
+	}
 }

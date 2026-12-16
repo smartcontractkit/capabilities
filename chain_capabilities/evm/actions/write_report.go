@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/rpc"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/beholder"
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
@@ -51,6 +52,9 @@ type WriteReport struct {
 	forwarderGasOverhead uint64
 	disableGasLimitCheck bool
 	chainSelector        uint64
+
+	forwarderLookbackBlocks int64
+	minBlockTime            time.Duration
 
 	lggr              logger.SugaredLogger
 	beholderProcessor beholder.ProtoProcessor
@@ -107,6 +111,9 @@ func (e *EVM) executeWriteReport(ctx context.Context, request *evm.WriteReportRe
 		disableGasLimitCheck: e.disableGasLimitCheck,
 		chainSelector:        e.chainSelector,
 
+		forwarderLookbackBlocks: e.forwarderLookbackBlocks,
+		minBlockTime:            e.minBlockTime,
+
 		lggr:              lggr,
 		beholderProcessor: e.beholderProcessor,
 		messageBuilder:    e.messageBuilder,
@@ -147,7 +154,10 @@ func (e *WriteReport) executeWriteReport(ctx context.Context, request *evm.Write
 
 	queuePosition := e.getQueuePosition(transmissionID)
 	e.lggr = e.lggr.With("queuePosition", queuePosition)
-	txHashRetriever := NewTxHashRetriever(e.forwarderClient, e.lggr, transmissionID)
+	txHashRetriever, err := NewTxHashRetriever(ctx, e.EVMService, e.forwarderClient, e.lggr, transmissionID, e.executionTimestamp, e.forwarderLookbackBlocks, e.minBlockTime)
+	if err != nil {
+		return nil, capabilities.ResponseMetadata{}, err
+	}
 	transmissionInfo, err := e.pollTransmissionInfo(ctx, request, telemetryContext, transmissionID, queuePosition, txHashRetriever)
 	if err != nil {
 		return nil, capabilities.ResponseMetadata{}, fmt.Errorf("failed to get transmission info: %w", err)
@@ -756,15 +766,86 @@ func (e *EVM) validateInputsAndReportMetadata(requestMetadata capabilities.Reque
 	return nil
 }
 
+func (e *EVM) isUserErrorWriteReport(err error) bool {
+	return strings.HasPrefix(err.Error(), capcommon.UserError)
+}
+
 // Helper to retrieve TX Hash based on log event executed after processing a report.
+const (
+	DefaultLookbackBlocks = 100
+	// anchoredLookbackClockSkew covers a cap node clock running behind the DON-agreed execution timestamp.
+	anchoredLookbackClockSkew = 10 * time.Second
+	// maxAnchoredLookbackAge is the maximum capability call request timeout; lookups after it have no caller waiting.
+	maxAnchoredLookbackAge = 240 * time.Second
+
+	failedToRetrieveTxHashErrorMessage = "failed to retrieve tx hash for report"
+)
+
 type TxHashRetriever struct {
 	transmissionID          contracts.TransmissionID
 	keystoneForwarderClient contracts.CREForwarderClient
+	anchoredFromBlock       *big.Int
 	lggr                    logger.Logger
 }
 
-func NewTxHashRetriever(forwarderClient contracts.CREForwarderClient, lggr logger.Logger, transmissionID contracts.TransmissionID) TxHashRetriever {
-	return TxHashRetriever{lggr: lggr, keystoneForwarderClient: forwarderClient, transmissionID: transmissionID}
+func NewTxHashRetriever(ctx context.Context, evmService types.EVMService, forwarderClient contracts.CREForwarderClient, lggr logger.Logger,
+	transmissionID contracts.TransmissionID, executionTimestamp time.Time, forwarderLookbackBlocks int64, minBlockTime time.Duration) (TxHashRetriever, error) {
+	txHashRetriever := TxHashRetriever{lggr: lggr, keystoneForwarderClient: forwarderClient, transmissionID: transmissionID}
+	anchoredFromBlock, err := txHashRetriever.getAnchoredFromBlock(ctx, evmService, lggr, executionTimestamp, forwarderLookbackBlocks, minBlockTime)
+	if err != nil {
+		return TxHashRetriever{}, err
+	}
+	txHashRetriever.anchoredFromBlock = anchoredFromBlock
+	return txHashRetriever, nil
+}
+
+// getAnchoredFromBlock returns the fixed block a request's ReportProcessed lookups start from:
+// derived from executionTimestamp when minBlockTime is set, else forwarderLookbackBlocks behind latest.
+func (thr *TxHashRetriever) getAnchoredFromBlock(ctx context.Context, evmService types.EVMService, lggr logger.Logger,
+	executionTimestamp time.Time, forwarderLookbackBlocks int64, minBlockTime time.Duration) (*big.Int, error) {
+	latest, err := capcommon.WithQuickRetry(ctx, lggr, func(ctx context.Context) (*evmtypes.HeaderByNumberReply, error) {
+		return evmService.HeaderByNumber(ctx, evmtypes.HeaderByNumberRequest{Number: big.NewInt(rpc.LatestBlockNumber.Int64())})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get latest block for anchored fromBlock: %w", err)
+	}
+	if latest.Header == nil {
+		return nil, errors.New("failed to get latest block for anchored fromBlock: header is nil")
+	}
+
+	deriveFromExecutionTimestamp := minBlockTime > 0 && !executionTimestamp.IsZero()
+	lookbackBlocks := forwarderLookbackBlocks
+	if deriveFromExecutionTimestamp {
+		lookbackBlocks = anchoredLookbackBlocks(time.Now(), executionTimestamp, minBlockTime)
+	}
+	anchoredFromBlock := new(big.Int).Sub(latest.Header.Number, big.NewInt(lookbackBlocks))
+	if anchoredFromBlock.Sign() == -1 {
+		anchoredFromBlock = big.NewInt(0)
+	}
+
+	logAttrs := []any{"anchoredFromBlock", anchoredFromBlock.String(), "latest", latest.Header.Number.String(), "lookbackBlocks", lookbackBlocks, "executionTimestamp", executionTimestamp}
+	if deriveFromExecutionTimestamp {
+		lggr.Infow("ReportProcessed fromBlock derived from execution timestamp", logAttrs...)
+	} else {
+		lggr.Infow("ReportProcessed fromBlock from static forwarderLookbackBlocks", logAttrs...)
+	}
+	return anchoredFromBlock, nil
+}
+
+// anchoredLookbackBlocks returns how many blocks behind latest the request's first transmission can be:
+// ceil(clamp(now - executionTimestamp + anchoredLookbackClockSkew, 0, maxAnchoredLookbackAge) / minBlockTime).
+func anchoredLookbackBlocks(now, executionTimestamp time.Time, minBlockTime time.Duration) int64 {
+	if minBlockTime <= 0 {
+		return 0
+	}
+	// now - (executionTimestamp - skew): covers a cap node clock running behind DON time.
+	age := now.Sub(executionTimestamp) + anchoredLookbackClockSkew
+	// Cap node clock is behind DON time by more than the skew.
+	age = max(age, 0)
+	// Requests older than the max capability request timeout have no caller waiting.
+	age = min(age, maxAnchoredLookbackAge)
+
+	return int64(math.Ceil(float64(age) / float64(minBlockTime)))
 }
 
 // parseReportResult extracts the boolean result from the log data.
@@ -835,13 +916,11 @@ func buildLogDetails(logs []*evmtypes.Log) (logDetailsList, error) {
 	return details, nil
 }
 
-const failedToRetrieveTxHashErrorMessage = "failed to retrieve tx hash for report"
-
 // fetchAndParseLogs retrieves ReportProcessed logs with retry logic and parses them into logDetails.
 // Returns an error if no logs are found or if any log data is malformed.
 func (thr *TxHashRetriever) fetchAndParseLogs(ctx context.Context) (logDetailsList, error) {
 	logs, err := capcommon.WithPollingRetry(ctx, thr.lggr, func(ctx context.Context) ([]*evmtypes.Log, error) {
-		retrievedLogs, retrieveErr := thr.keystoneForwarderClient.GetReportProcessedEvents(ctx, thr.transmissionID.Receiver, thr.transmissionID.WorkflowExecutionID, thr.transmissionID.ReportID)
+		retrievedLogs, retrieveErr := thr.keystoneForwarderClient.GetReportProcessedEvents(ctx, thr.anchoredFromBlock, thr.transmissionID.Receiver, thr.transmissionID.WorkflowExecutionID, thr.transmissionID.ReportID)
 		if retrieveErr != nil {
 			return nil, retrieveErr
 		}
@@ -928,8 +1007,4 @@ func (thr *TxHashRetriever) GetFailedTransmissionHashWithCount(ctx context.Conte
 	thr.lggr.Debugw("Returning earliest failed transmission", lggrKeyValues...)
 
 	return &details[earliestIdx].TxHash, len(details), nil
-}
-
-func (e *EVM) isUserErrorWriteReport(err error) bool {
-	return strings.HasPrefix(err.Error(), capcommon.UserError)
 }

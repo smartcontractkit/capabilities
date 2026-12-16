@@ -3,6 +3,8 @@
 package mocks
 
 import (
+	big "math/big"
+
 	common "github.com/ethereum/go-ethereum/common"
 	chain_capabilitiesevm "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm"
 
@@ -30,9 +32,9 @@ func (_m *CREForwarderClient) EXPECT() *CREForwarderClient_Expecter {
 	return &CREForwarderClient_Expecter{mock: &_m.Mock}
 }
 
-// GetReportProcessedEvents provides a mock function with given fields: ctx, receiver, workflowExecutionID, reportID
-func (_m *CREForwarderClient) GetReportProcessedEvents(ctx context.Context, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte) ([]*evm.Log, error) {
-	ret := _m.Called(ctx, receiver, workflowExecutionID, reportID)
+// GetReportProcessedEvents provides a mock function with given fields: ctx, fromBlock, receiver, workflowExecutionID, reportID
+func (_m *CREForwarderClient) GetReportProcessedEvents(ctx context.Context, fromBlock *big.Int, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte) ([]*evm.Log, error) {
+	ret := _m.Called(ctx, fromBlock, receiver, workflowExecutionID, reportID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetReportProcessedEvents")
@@ -40,19 +42,19 @@ func (_m *CREForwarderClient) GetReportProcessedEvents(ctx context.Context, rece
 
 	var r0 []*evm.Log
 	var r1 error
-	if rf, ok := ret.Get(0).(func(context.Context, common.Address, [32]byte, [2]byte) ([]*evm.Log, error)); ok {
-		return rf(ctx, receiver, workflowExecutionID, reportID)
+	if rf, ok := ret.Get(0).(func(context.Context, *big.Int, common.Address, [32]byte, [2]byte) ([]*evm.Log, error)); ok {
+		return rf(ctx, fromBlock, receiver, workflowExecutionID, reportID)
 	}
-	if rf, ok := ret.Get(0).(func(context.Context, common.Address, [32]byte, [2]byte) []*evm.Log); ok {
-		r0 = rf(ctx, receiver, workflowExecutionID, reportID)
+	if rf, ok := ret.Get(0).(func(context.Context, *big.Int, common.Address, [32]byte, [2]byte) []*evm.Log); ok {
+		r0 = rf(ctx, fromBlock, receiver, workflowExecutionID, reportID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*evm.Log)
 		}
 	}
 
-	if rf, ok := ret.Get(1).(func(context.Context, common.Address, [32]byte, [2]byte) error); ok {
-		r1 = rf(ctx, receiver, workflowExecutionID, reportID)
+	if rf, ok := ret.Get(1).(func(context.Context, *big.Int, common.Address, [32]byte, [2]byte) error); ok {
+		r1 = rf(ctx, fromBlock, receiver, workflowExecutionID, reportID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -67,16 +69,17 @@ type CREForwarderClient_GetReportProcessedEvents_Call struct {
 
 // GetReportProcessedEvents is a helper method to define mock.On call
 //   - ctx context.Context
+//   - fromBlock *big.Int
 //   - receiver common.Address
 //   - workflowExecutionID [32]byte
 //   - reportID [2]byte
-func (_e *CREForwarderClient_Expecter) GetReportProcessedEvents(ctx interface{}, receiver interface{}, workflowExecutionID interface{}, reportID interface{}) *CREForwarderClient_GetReportProcessedEvents_Call {
-	return &CREForwarderClient_GetReportProcessedEvents_Call{Call: _e.mock.On("GetReportProcessedEvents", ctx, receiver, workflowExecutionID, reportID)}
+func (_e *CREForwarderClient_Expecter) GetReportProcessedEvents(ctx interface{}, fromBlock interface{}, receiver interface{}, workflowExecutionID interface{}, reportID interface{}) *CREForwarderClient_GetReportProcessedEvents_Call {
+	return &CREForwarderClient_GetReportProcessedEvents_Call{Call: _e.mock.On("GetReportProcessedEvents", ctx, fromBlock, receiver, workflowExecutionID, reportID)}
 }
 
-func (_c *CREForwarderClient_GetReportProcessedEvents_Call) Run(run func(ctx context.Context, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte)) *CREForwarderClient_GetReportProcessedEvents_Call {
+func (_c *CREForwarderClient_GetReportProcessedEvents_Call) Run(run func(ctx context.Context, fromBlock *big.Int, receiver common.Address, workflowExecutionID [32]byte, reportID [2]byte)) *CREForwarderClient_GetReportProcessedEvents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run(args[0].(context.Context), args[1].(common.Address), args[2].([32]byte), args[3].([2]byte))
+		run(args[0].(context.Context), args[1].(*big.Int), args[2].(common.Address), args[3].([32]byte), args[4].([2]byte))
 	})
 	return _c
 }
@@ -86,7 +89,7 @@ func (_c *CREForwarderClient_GetReportProcessedEvents_Call) Return(_a0 []*evm.Lo
 	return _c
 }
 
-func (_c *CREForwarderClient_GetReportProcessedEvents_Call) RunAndReturn(run func(context.Context, common.Address, [32]byte, [2]byte) ([]*evm.Log, error)) *CREForwarderClient_GetReportProcessedEvents_Call {
+func (_c *CREForwarderClient_GetReportProcessedEvents_Call) RunAndReturn(run func(context.Context, *big.Int, common.Address, [32]byte, [2]byte) ([]*evm.Log, error)) *CREForwarderClient_GetReportProcessedEvents_Call {
 	_c.Call.Return(run)
 	return _c
 }
