@@ -57,11 +57,9 @@ func NewPoller(lggr logger.Logger, metrics metrics.ConsensusMetrics, maxWorkers 
 		retryQueue:  list.New[requestToRetry](),
 	}
 
-	p.Service, p.engine = services.Config{
-		Name:  "Poller",
-		Start: p.start,
-		Close: p.close,
-	}.NewServiceEngine(lggr)
+	p.Service, p.engine = services.NewEngine("Poller", lggr)
+	p.engine.OnStart(p.start)
+	p.engine.OnClose(p.close)
 
 	p.lggr = p.engine.SugaredLogger
 	return p

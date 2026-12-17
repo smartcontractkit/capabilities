@@ -35,11 +35,10 @@ func newFake(t *testing.T) *fake {
 	require.NoError(t, err)
 
 	f := &fake{info: info}
-	f.Service, _ = services.Config{
-		Name:  "FakeCapability",
-		Start: func(context.Context) error { f.started = true; return nil },
-		Close: func() error { f.closed = true; return nil },
-	}.NewServiceEngine(logger.Test(t))
+	var eng *services.Engine
+	f.Service, eng = services.NewEngine("FakeCapability", logger.Test(t))
+	eng.OnStart(func(context.Context) error { f.started = true; return nil })
+	eng.OnClose(func() error { f.closed = true; return nil })
 	return f
 }
 

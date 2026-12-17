@@ -1,11 +1,11 @@
 module github.com/smartcontractkit/capabilities/chain_capabilities/common
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/jpillora/backoff v1.0.0
 	github.com/smartcontractkit/capabilities/libs v0.0.0-20260714133332-db2a5f11cd64
-	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261120142832-4bf2efe972ea
+	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261217224233-7b3933c37528
 	github.com/smartcontractkit/chainlink-protos/metering/go v0.0.0-20260710151514-27b5a126dabe
 	github.com/smartcontractkit/chainlink-protos/workflows/go v0.0.0-20261119151352-033d47887ddd
 	github.com/smartcontractkit/libocr v0.0.0-20260810200708-618b5bf7f342

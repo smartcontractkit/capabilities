@@ -57,11 +57,11 @@ func newWebServer(lggr logger.Logger, cfg HTTPConfig, mux *http.ServeMux, p *pro
 			ReadTimeout: 5 * time.Second,
 		},
 	}
-	w.Service, _ = services.Config{
-		Name:  "WebServer",
-		Start: w.start,
-		Close: w.close,
-	}.NewServiceEngine(lggr)
+	var eng *services.Engine
+	w.Service, eng = services.NewEngine("WebServer", lggr)
+	eng.OnStart(w.start)
+	eng.OnClose(w.close)
+
 	return w
 }
 
@@ -120,11 +120,10 @@ func newHealthChecker(lggr logger.Logger, client *beholder.Client, reporters []s
 	cfg = newCfg
 
 	h := &healthService{checker: cfg.New(), reporters: reporters}
-	h.Service, _ = services.Config{
-		Name:  "HealthChecker",
-		Start: h.start,
-		Close: h.close,
-	}.NewServiceEngine(lggr)
+	var eng *services.Engine
+	h.Service, eng = services.NewEngine("HealthChecker", lggr)
+	eng.OnStart(h.start)
+	eng.OnClose(h.close)
 	return h, nil
 }
 

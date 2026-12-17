@@ -129,11 +129,9 @@ func NewLogTriggerService(evmService types.EVMService, store LogTriggerStore, lg
 		return nil, err
 	}
 
-	lts.Service, lts.srvcEng = services.Config{
-		Name:  "EvmLogTriggerService",
-		Start: lts.start,
-		Close: lts.close,
-	}.NewServiceEngine(lggr)
+	lts.Service, lts.srvcEng = services.NewEngine("EvmLogTriggerService", lggr)
+	lts.srvcEng.OnStart(lts.start)
+	lts.srvcEng.OnClose(lts.close)
 
 	if triggerEventStore == nil {
 		return nil, fmt.Errorf("no trigger event store provided")

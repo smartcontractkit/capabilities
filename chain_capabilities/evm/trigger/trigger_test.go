@@ -1332,11 +1332,9 @@ func createTriggerObject(t *testing.T, mockEVM *evmmock.EVMService, store LogTri
 		limitAndSort:                    query.NewLimitAndSort(query.Limit{Count: defaultLimitQueryLogSize}, query.NewSortByBlock(query.Asc)),
 	}
 	require.NoError(t, lts.initLimiters(limits.Factory{Logger: lggr}))
-	lts.Service, lts.srvcEng = services.Config{
-		Name:  "EvmLogTriggerService",
-		Start: lts.start,
-		Close: lts.close,
-	}.NewServiceEngine(lggr)
+	lts.Service, lts.srvcEng = services.NewEngine("EvmLogTriggerService", lggr)
+	lts.srvcEng.OnStart(lts.start)
+	lts.srvcEng.OnClose(lts.close)
 	lts.baseTrigger = capabilities.NewBaseTriggerCapability(capabilities.NewMemEventStore(),
 		func() *evmcappb.Log { return &evmcappb.Log{} }, lggr, testLogTriggerCapabilityID, pollInterval, nil)
 	return lts

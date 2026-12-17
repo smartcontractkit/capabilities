@@ -415,11 +415,10 @@ func newControlledFake(name string) *controlledFake {
 	f.setReady(nil)
 	f.setHealth(nil)
 	f.info, _ = capabilities.NewCapabilityInfo(fakeID, capabilities.CapabilityTypeCombined, "a fake")
-	f.Service, _ = services.Config{
-		Name:  name,
-		Start: func(context.Context) error { close(f.starting); <-f.releaseStart; return f.startErr },
-		Close: func() error { close(f.closing); <-f.releaseClose; return nil },
-	}.NewServiceEngine(logger.Nop())
+	var eng *services.Engine
+	f.Service, eng = services.NewEngine(name, logger.Nop())
+	eng.OnStart(func(context.Context) error { close(f.starting); <-f.releaseStart; return f.startErr })
+	eng.OnClose(func() error { close(f.closing); <-f.releaseClose; return nil })
 	return f
 }
 
@@ -499,7 +498,8 @@ func assertPortFree[P int | uint16](t *testing.T, port P) {
 func TestRootServiceClosesInTheReverseOfTheStartOrder(t *testing.T) {
 	var stopped []string
 	named := func(name string) services.Service {
-		s, _ := services.Config{Name: name, Close: func() error { stopped = append(stopped, name); return nil }}.NewServiceEngine(logger.Nop())
+		s, eng := services.NewEngine(name, logger.Nop())
+		eng.OnClose(func() error { stopped = append(stopped, name); return nil })
 		require.NoError(t, s.Start(t.Context()))
 		return s
 	}
@@ -513,7 +513,7 @@ func TestRootServiceClosesInTheReverseOfTheStartOrder(t *testing.T) {
 }
 
 func TestRootServiceReportsTheHealthOfItsServices(t *testing.T) {
-	sub, _ := services.Config{Name: "Capability"}.NewServiceEngine(logger.Nop())
+	sub := services.New("Capability", logger.Nop())
 	require.NoError(t, sub.Start(t.Context()))
 
 	root := newRootService(logger.Test(t))
@@ -536,7 +536,7 @@ type readyService struct {
 func (s readyService) Ready() error { return s.err }
 
 func newReadyService(t *testing.T, name string, err error) services.Service {
-	s, _ := services.Config{Name: name}.NewServiceEngine(logger.Nop())
+	s := services.New(name, logger.Nop())
 	require.NoError(t, s.Start(t.Context()))
 	return readyService{Service: s, err: err}
 }
