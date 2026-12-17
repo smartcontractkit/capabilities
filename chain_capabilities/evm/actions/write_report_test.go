@@ -3557,7 +3557,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		result, err := retriever.GetFailedTransmissionHash(ctx)
+		result, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -3587,7 +3587,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		result, err := retriever.GetFailedTransmissionHash(ctx)
+		result, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -3615,7 +3615,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		_, err := retriever.GetFailedTransmissionHash(ctx)
+		_, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.Error(t, err)
 		require.ErrorIs(t, err, ErrUnexpectedSuccessfulTransmission)
@@ -3643,7 +3643,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		_, err := retriever.GetFailedTransmissionHash(ctx)
+		_, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "malformed log data")
