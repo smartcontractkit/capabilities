@@ -42,7 +42,7 @@ type factory struct {
 	defaultKeyBundleIDForConsensusFailure string
 	maxRequestOutcomeSize                 int
 
-	services.StateMachine
+	services.Service
 }
 
 func NewReportingPluginFactory(lggr logger.Logger, metrics *metrics.Metrics, s *requests.Store[*oracle.ConsensusRequest],
@@ -55,6 +55,7 @@ func NewReportingPluginFactory(lggr logger.Logger, metrics *metrics.Metrics, s *
 		observationQuorumTracker:              observationQuorumTracker,
 		setRequestTimeout:                     setRequestTimeout,
 		lggr:                                  logger.Named(lggr, "ConsensusCapabilityPluginFactory"),
+		Service:                               services.New("ConsensusCapabilityPluginFactory", lggr),
 		metrics:                               metrics,
 		defaultKeyBundleIDForConsensusFailure: defaultKeyBundleIDForConsensusFailure,
 		maxRequestOutcomeSize:                 maxRequestOutcomeSize,
@@ -142,22 +143,4 @@ func (o *factory) NewReportingPlugin(_ context.Context, config ocr3types.Reporti
 	)
 
 	return rp, rpInfo, err
-}
-
-func (o *factory) Start(ctx context.Context) error {
-	return o.StartOnce("ConsensusCapabilityReportingPlugin", func() error {
-		return nil
-	})
-}
-
-func (o *factory) Close() error {
-	return o.StopOnce("ConsensusCapabilityReportingPlugin", func() error {
-		return nil
-	})
-}
-
-func (o *factory) Name() string { return o.lggr.Name() }
-
-func (o *factory) HealthReport() map[string]error {
-	return map[string]error{o.Name(): o.Healthy()}
 }
