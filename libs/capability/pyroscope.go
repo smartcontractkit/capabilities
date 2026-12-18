@@ -16,11 +16,10 @@ func newProfiler(lggr logger.Logger, appName string, cfg pyroscope.PyroscopeConf
 	}
 
 	p := &profilerService{lggr: lggr, appName: appName, cfg: cfg, tracingEnabled: tracingEnabled}
-	p.Service, _ = services.Config{
-		Name:  "Profiler",
-		Start: p.start,
-		Close: p.close,
-	}.NewServiceEngine(lggr)
+	var eng *services.Engine
+	p.Service, eng = services.NewEngine("Profiler", lggr)
+	eng.OnStart(p.start)
+	eng.OnClose(p.close)
 	return p
 }
 

@@ -35,7 +35,7 @@ func newFake(i do.Injector) (*fake, error) {
 		clock: do.MustInvoke[clockwork.Clock](i),
 	}
 
-	f.Service, _ = services.Config{Name: "Fake"}.NewServiceEngine(do.MustInvoke[logger.Logger](i))
+	f.Service = services.New("Fake", do.MustInvoke[logger.Logger](i))
 	return f, nil
 }
 

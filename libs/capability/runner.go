@@ -122,10 +122,11 @@ func (r runner) run(ctx context.Context) error {
 		}
 
 		// Added after the capabilities, so it's stopped before them, while its triggers can still be unregistered.
-		debug := services.Config{Name: "DebugUI", Close: func() error {
+		debug, debugEng := services.NewEngine("DebugUI", lggr)
+		debugEng.OnClose(func() error {
 			shutdown()
 			return nil
-		}}.NewService(lggr)
+		})
 		if err = debug.Start(ctx); err != nil {
 			return err
 		}
@@ -147,10 +148,9 @@ func (r runner) run(ctx context.Context) error {
 
 func newRootService(lggr logger.Logger) *rootService {
 	rs := &rootService{lggr: lggr, probes: &probes{}}
-	rs.Service, _ = services.Config{
-		Name:  "Root",
-		Close: rs.close,
-	}.NewServiceEngine(lggr)
+	var eng *services.Engine
+	rs.Service, eng = services.NewEngine("Root", lggr)
+	eng.OnClose(rs.close)
 	return rs
 }
 

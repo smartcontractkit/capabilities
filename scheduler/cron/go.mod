@@ -1,6 +1,6 @@
 module github.com/smartcontractkit/capabilities/scheduler/cron
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/go-co-op/gocron/v2 v2.18.0
@@ -8,7 +8,7 @@ require (
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/samber/do/v2 v2.1.0
 	github.com/smartcontractkit/capabilities/libs v0.0.0-20261208161503-dccda654b780
-	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261123132302-3db945c721d8
+	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261217224233-7b3933c37528
 	github.com/smartcontractkit/chainlink-common/x/config v0.0.0-20261207153019-dccb39086140
 	github.com/smartcontractkit/chainlink-protos/cre/go v0.0.0-20261118180951-353e61fe935a
 	github.com/stretchr/testify v1.12.1

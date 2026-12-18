@@ -279,11 +279,9 @@ func NewLogTriggerService(opts LogTriggerServiceOpts) (*SolanaLogTriggerService,
 	lts.baseTrigger = baseTrigger
 
 	// Initialize the service engine
-	lts.Service, lts.srvcEng = services.Config{
-		Name:  "SolanaLogTriggerService",
-		Start: lts.start,
-		Close: lts.close,
-	}.NewServiceEngine(opts.Logger)
+	lts.Service, lts.srvcEng = services.NewEngine("SolanaLogTriggerService", opts.Logger)
+	lts.srvcEng.OnStart(lts.start)
+	lts.srvcEng.OnClose(lts.close)
 
 	lts.lggr.Info("SolanaLogTriggerService initialized")
 

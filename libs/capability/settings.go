@@ -42,7 +42,9 @@ func newSettingsService(lggr logger.Logger, cfg SettingsConfig, grpcOpts loop.GR
 		}
 		s.conn = conn
 	}
-	s.Service, s.eng = services.Config{Name: "Settings", Start: s.start, Close: s.close}.NewServiceEngine(lggr)
+	s.Service, s.eng = services.NewEngine("Settings", lggr)
+	s.eng.OnStart(s.start)
+	s.eng.OnClose(s.close)
 	return s, nil
 }
 

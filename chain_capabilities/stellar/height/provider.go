@@ -41,11 +41,9 @@ func NewProvider(lggr logger.Logger, pollPeriod time.Duration, service LedgerPro
 		pollPeriod: pollPeriod,
 		service:    service,
 	}
-	b.Service, b.engine = services.Config{
-		Name:  "StellarHeightProvider",
-		Start: b.start,
-		Close: b.close,
-	}.NewServiceEngine(lggr)
+	b.Service, b.engine = services.NewEngine("StellarHeightProvider", lggr)
+	b.engine.OnStart(b.start)
+	b.engine.OnClose(b.close)
 	b.lggr = b.engine.SugaredLogger
 	return b, nil
 }

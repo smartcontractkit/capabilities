@@ -63,11 +63,10 @@ func newFake() *fake { return newFakeNamed(logger.Nop()) }
 func newFakeNamed(lggr logger.Logger) *fake {
 	f := &fake{}
 	f.info, _ = capabilities.NewCapabilityInfo(fakeID, capabilities.CapabilityTypeCombined, "a fake")
-	f.Service, _ = services.Config{
-		Name:  "FakeCapability",
-		Start: func(context.Context) error { f.started = true; return nil },
-		Close: func() error { f.closed = true; return nil },
-	}.NewServiceEngine(lggr)
+	var eng *services.Engine
+	f.Service, eng = services.NewEngine("FakeCapability", lggr)
+	eng.OnStart(func(context.Context) error { f.started = true; return nil })
+	eng.OnClose(func() error { f.closed = true; return nil })
 	return f
 }
 
