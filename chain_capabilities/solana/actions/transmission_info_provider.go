@@ -56,6 +56,9 @@ func newOnChainTransmissionInfoProvider(ctx context.Context, programID, forwarde
 	if err := lr.unregisterLegacyInProgressFilter(ctx); err != nil {
 		return nil, fmt.Errorf("failed to unregister legacy ReportInProgress log filter: %w", err)
 	}
+	if err := lr.unregisterLegacyProcessedFilter(ctx); err != nil {
+		return nil, fmt.Errorf("failed to unregister legacy ReportProcessed log filter: %w", err)
+	}
 	if err := lr.registerProcessedFilter(ctx); err != nil {
 		return nil, fmt.Errorf("failed to register ReportProcessed log filter: %w", err)
 	}
@@ -101,6 +104,10 @@ func (lr *logReader) unregisterLegacyInProgressFilter(ctx context.Context) error
 	return lr.UnregisterLogTracking(ctx, eventReportInProgress+"_"+lr.forwarderProgramID.String())
 }
 
+func (lr *logReader) unregisterLegacyProcessedFilter(ctx context.Context) error {
+	return lr.UnregisterLogTracking(ctx, eventReportProcessed+"_"+lr.forwarderProgramID.String()+"_v2")
+}
+
 func (lr *logReader) registerInProgressFilter(ctx context.Context) error {
 	idlJSON := []byte(contracts.FetchForwarderIDL())
 	sigInProgress := soltypes.EventSignature(lptypes.NewEventSignatureFromName(eventReportInProgress))
@@ -125,7 +132,7 @@ func (lr *logReader) registerProcessedFilter(ctx context.Context) error {
 	idlJSON := []byte(contracts.FetchForwarderIDL())
 	sigProcessed := soltypes.EventSignature(lptypes.NewEventSignatureFromName(eventReportProcessed))
 	err := lr.RegisterLogTracking(ctx, soltypes.LPFilterQuery{
-		Name:            eventReportProcessed + "_" + lr.forwarderProgramID.String() + "_v2",
+		Name:            eventReportProcessed + "_" + lr.forwarderProgramID.String() + "_v3",
 		Address:         soltypes.PublicKey(lr.forwarderProgramID),
 		EventName:       eventReportProcessed,
 		EventSig:        sigProcessed,
