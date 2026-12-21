@@ -37,7 +37,6 @@ func NewProvider(lggr logger.Logger, pollPeriod time.Duration, ledgerVersionProv
 
 	p.Service, p.engine = services.NewEngine("AptosHeightProvider", lggr)
 	p.engine.OnStart(p.start)
-	p.engine.OnClose(p.close)
 	p.lggr = p.engine.SugaredLogger
 
 	return p
@@ -45,10 +44,6 @@ func NewProvider(lggr logger.Logger, pollPeriod time.Duration, ledgerVersionProv
 
 func (p *Provider) start(ctx context.Context) error {
 	p.engine.Go(p.poll)
-	return nil
-}
-
-func (p *Provider) close() error {
 	return nil
 }
 

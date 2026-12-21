@@ -43,7 +43,6 @@ func NewProvider(lggr logger.Logger, pollPeriod time.Duration, service LedgerPro
 	}
 	b.Service, b.engine = services.NewEngine("StellarHeightProvider", lggr)
 	b.engine.OnStart(b.start)
-	b.engine.OnClose(b.close)
 	b.lggr = b.engine.SugaredLogger
 	return b, nil
 }
@@ -52,8 +51,6 @@ func (b *Provider) start(_ context.Context) error {
 	b.engine.Go(b.poll)
 	return nil
 }
-
-func (b *Provider) close() error { return nil }
 
 func (b *Provider) poll(ctx context.Context) {
 	b.pollLedger(ctx)

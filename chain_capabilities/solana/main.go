@@ -64,6 +64,8 @@ type capabilityGRPCService struct {
 	// MeterRecordsEnabled; nil otherwise.
 	meteringCfg resourcemanager.Config
 	gasMeter    *gasmeter.Meter
+
+	beholderClient *beholder.Client
 }
 
 type capability struct {
@@ -79,9 +81,10 @@ var _ solcapserver.ClientCapability = &capabilityGRPCService{}
 func main() {
 	loopserver.ServeNew(CapabilityName, func(s *loop.Server) loop.StandardCapabilities {
 		return solcapserver.NewClientServer(&capabilityGRPCService{
-			lggr:          s.Logger.Named(CapabilityName),
-			limitsFactory: s.LimitsFactory,
-			meteringCfg:   s.MeteringConfig(),
+			lggr:           s.Logger.Named(CapabilityName),
+			limitsFactory:  s.LimitsFactory,
+			meteringCfg:    s.MeteringConfig(),
+			beholderClient: s.BeholderClient(),
 		})
 	}, loop.WithOtelViews(append(consMetrics.MetricViews(), capmon.MetricViews()...)))
 }
@@ -192,7 +195,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 
 	messageBuilder := monitoring.NewMessageBuilder(chainInfo, c.CapabilityInfo, cfg.Transmitter.String())
 
-	client := beholder.GetClient().ForName("solana_capability") //nolint:staticcheck // SA1019: migrate off beholder globals
+	client := c.beholderClient.ForName("solana_capability")
 	metrics, err := monitoring.NewMetrics()
 	if err != nil {
 		return fmt.Errorf("failed to create metrics: %w", err)
