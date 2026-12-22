@@ -40,12 +40,9 @@ func NewProvider(lggr logger.Logger, pollPeriod time.Duration, evmService Header
 		EVMService: evmService,
 	}
 
-	b.Service, b.engine = services.Config{
-		Name: "HeightProvider",
-		// should i read first and then poll ?
-		Start: b.start,
-		Close: b.close,
-	}.NewServiceEngine(lggr)
+	b.Service, b.engine = services.NewEngine("HeightProvider", lggr)
+	// should i read first and then poll ?
+	b.engine.OnStart(b.start)
 
 	b.lggr = b.engine.SugaredLogger
 	return b
@@ -53,10 +50,6 @@ func NewProvider(lggr logger.Logger, pollPeriod time.Duration, evmService Header
 
 func (b *Provider) start(_ context.Context) error {
 	b.engine.Go(b.poll)
-	return nil
-}
-
-func (b *Provider) close() error {
 	return nil
 }
 

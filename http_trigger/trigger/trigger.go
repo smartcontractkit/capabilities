@@ -46,7 +46,7 @@ type ConnectorHandler interface {
 }
 
 type service struct {
-	services.StateMachine
+	services.Service
 	lggr             logger.SugaredLogger
 	cfg              ServiceConfig
 	connectorHandler ConnectorHandler
@@ -56,10 +56,15 @@ type service struct {
 }
 
 func NewService(lggr logger.Logger, limitsFactory limits.Factory) *service {
-	return &service{
+	svc, eng := services.NewEngine(ServiceName, lggr)
+	s := &service{
+		Service:       svc,
 		lggr:          logger.Sugared(logger.Named(lggr, ServiceName)),
 		limitsFactory: limitsFactory,
 	}
+	eng.OnStart(s.start)
+	eng.OnClose(s.close)
+	return s
 }
 
 func (s *service) Initialise(ctx context.Context, dependencies core.StandardCapabilitiesDependencies) error {
@@ -97,30 +102,16 @@ func (s *service) Initialise(ctx context.Context, dependencies core.StandardCapa
 	return s.Start(ctx)
 }
 
-func (s *service) Start(ctx context.Context) error {
-	s.lggr.Debug("Service starting...")
-	return s.StartOnce(ServiceName, func() error {
-		return s.connectorHandler.Start(ctx)
-	})
+func (s *service) start(ctx context.Context) error {
+	return s.connectorHandler.Start(ctx)
 }
 
-func (s *service) Close() error {
-	s.lggr.Debug("Service closing...")
-	return s.StopOnce(ServiceName, func() error {
-		return s.connectorHandler.Close()
-	})
-}
-
-func (s *service) HealthReport() map[string]error {
-	return map[string]error{s.Name(): s.Healthy()}
+func (s *service) close() error {
+	return s.connectorHandler.Close()
 }
 
 func (s *service) Ready() error {
-	return s.Healthy()
-}
-
-func (s *service) Name() string {
-	return s.lggr.Name()
+	return s.Service.Ready()
 }
 
 func (s *service) Description() string {

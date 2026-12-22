@@ -53,7 +53,7 @@ type service struct {
 var _ protos.ClientCapability = (*service)(nil)
 
 func newService(lggr logger.Logger, cfg Config) *service {
-	return &service{Service: services.Config{Name: "Client"}.NewService(lggr), cfg: cfg}
+	return &service{Service: services.New("Client", lggr), cfg: cfg}
 }
 
 func (s *service) Description() string {

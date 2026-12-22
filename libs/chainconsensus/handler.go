@@ -68,10 +68,8 @@ func newHandler(lggr logger.Logger, poller Poller, metrics metrics.ConsensusMetr
 		metrics:                         metrics,
 	}
 
-	r.Service, r.engine = services.Config{
-		Name:  "ChainConsensusHandler",
-		Start: r.start,
-	}.NewServiceEngine(lggr)
+	r.Service, r.engine = services.NewEngine("ChainConsensusHandler", lggr)
+	r.engine.OnStart(r.start)
 
 	r.lggr = r.engine.SugaredLogger
 	return r

@@ -1,12 +1,11 @@
 .PHONY: modgraph
-modgraph:
-	go install github.com/jmank88/gomods@v0.1.6
-	go install github.com/jmank88/modgraph@v0.1.4
+modgraph: gomods
+	go install github.com/jmank88/modgraph@v0.1.5
 	./modgraph > go.md
 
 .PHONY: gomods
 gomods: ## Install gomods
-	go install github.com/jmank88/gomods@v0.1.6
+	go install github.com/jmank88/gomods@v0.1.8
 
 .PHONY: gomodtidy
 gomodtidy: gomods ## Run go mod tidy on all modules.

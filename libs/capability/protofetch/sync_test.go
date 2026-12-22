@@ -68,7 +68,7 @@ func module(t *testing.T, v, commit string) string {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
 	}
 
-	write("go.mod", "module example.com/capability\n\ngo 1.27.3\n\nrequire "+protosModule+" "+v+"\n")
+	write("go.mod", "module example.com/capability\n\ngo 1.27.5\n\nrequire "+protosModule+" "+v+"\n")
 	write("protofetch.toml", fmt.Sprintf(config, commit))
 	write("protofetch.lock", fmt.Sprintf(lockTemplate, commit, commit))
 	return dir

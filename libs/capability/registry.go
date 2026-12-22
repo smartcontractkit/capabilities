@@ -60,7 +60,9 @@ func newRegistry(lggr logger.Logger, cfg CapabilitiesConfig, info InstanceInfo, 
 		r.fallback = remote.NewCapabilitiesRegistryClient(lggr, conn, transport)
 	}
 
-	r.Service, r.eng = services.Config{Name: "CapabilityRegistry", Start: r.start, Close: r.close}.NewServiceEngine(lggr)
+	r.Service, r.eng = services.NewEngine("CapabilityRegistry", lggr)
+	r.eng.OnStart(r.start)
+	r.eng.OnClose(r.close)
 	return r, nil
 }
 

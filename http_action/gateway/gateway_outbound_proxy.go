@@ -44,7 +44,7 @@ type routingGatewayConnector interface {
 }
 
 type gatewayOutboundProxy struct {
-	services.StateMachine
+	services.Service
 	gatewayConnector        core.GatewayConnector
 	lggr                    logger.Logger
 	responses               *responses
@@ -119,14 +119,18 @@ func applyDefaults(cfg common.GatewayConnectionConfig) common.GatewayConnectionC
 }
 
 func NewGatewayOutboundProxy(gatewayConnector core.GatewayConnector, config common.ServiceConfig, lggr logger.Logger, metrics *common.Metrics, validator common.RequestValidator) (*gatewayOutboundProxy, error) {
-	return &gatewayOutboundProxy{
+	svc, eng := services.NewEngine("GatewayOutboundProxy", lggr)
+	p := &gatewayOutboundProxy{
+		Service:                 svc,
 		gatewayConnector:        gatewayConnector,
 		responses:               newResponses(),
 		lggr:                    lggr,
 		gatewayConnectionConfig: applyDefaults(config.GatewayConnectionConfig),
 		metrics:                 metrics,
 		validator:               validator,
-	}, nil
+	}
+	eng.OnStart(p.start)
+	return p, nil
 }
 
 // SendRequest sends a request to gateway node and blocks until response is received
@@ -416,25 +420,8 @@ func (p *gatewayOutboundProxy) ID(ctx context.Context) (string, error) {
 	return p.Name(), nil
 }
 
-func (p *gatewayOutboundProxy) Start(ctx context.Context) error {
-	p.lggr.Debug("Starting GatewayOutboundProxy...")
-	return p.StartOnce("GatewayOutboundProxy", func() error {
-		return p.gatewayConnector.AddHandler(ctx, []string{gc.MethodHTTPAction}, p)
-	})
-}
-
-func (p *gatewayOutboundProxy) Close() error {
-	return p.StopOnce("GatewayOutboundProxy", func() error {
-		return nil
-	})
-}
-
-func (p *gatewayOutboundProxy) HealthReport() map[string]error {
-	return map[string]error{p.Name(): p.Healthy()}
-}
-
-func (p *gatewayOutboundProxy) Name() string {
-	return p.lggr.Name()
+func (p *gatewayOutboundProxy) start(ctx context.Context) error {
+	return p.gatewayConnector.AddHandler(ctx, []string{gc.MethodHTTPAction}, p)
 }
 
 func newResponses() *responses {
