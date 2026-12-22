@@ -69,7 +69,10 @@ func embeddedNetwork(net *network, id int) (Network, error) {
 		return Network{}, err
 	}
 
-	return Network{BinaryNetworkEndpointFactory: ocr2Factory{net: net, peerID: peerID.String(), bufferSize: defaultBufferSize}}, nil
+	return Network{
+		BinaryNetworkEndpointFactory:  ocr2Factory{net: net, peerID: peerID.String(), bufferSize: defaultBufferSize},
+		BinaryNetworkEndpoint2Factory: ocr3_1Factory{net: net, peerID: peerID.String(), bufferSize: defaultBufferSize},
+	}, nil
 }
 
 // seedPrefix separates the keys derived here from any other keys derived from an index.

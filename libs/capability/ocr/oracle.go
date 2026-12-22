@@ -2,9 +2,13 @@ package ocr
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"time"
 
 	libocr "github.com/smartcontractkit/libocr/offchainreporting2plus"
+	"github.com/smartcontractkit/libocr/offchainreporting2plus/keyvaluedatabase"
 	"github.com/smartcontractkit/libocr/offchainreporting2plus/ocr3shims"
 	"github.com/smartcontractkit/libocr/offchainreporting2plus/ocr3types"
 	ocrtypes "github.com/smartcontractkit/libocr/offchainreporting2plus/types"
@@ -30,6 +34,65 @@ func NewRegistryOracle[RI ReportInfo](ctx context.Context, args libocr.OCR3Oracl
 	}
 
 	return libocr.NewOracle(wire(args, network, id))
+}
+
+// NewRegistryOracle3_1 is NewRegistryOracle for an OCR 3.1 oracle, which runs the capability's OCR 3.1 config. Only an
+// embedded run has OCR 3.1 networking, so it fails in any other run. When args has no KeyValueDatabaseFactory, the
+// oracle keeps its state in a temporary directory, which Close removes.
+func NewRegistryOracle3_1[RI ReportInfo](ctx context.Context, args libocr.OCR3_1OracleArgs2[RI], network Network,
+	keystore keystoreocr.Client, reg registry.CapabilitiesRegistry, capabilityID string, donID uint32) (libocr.Oracle, error) {
+	if network.BinaryNetworkEndpoint2Factory == nil {
+		return nil, errors.New("OCR 3.1 oracles run only in an embedded run, as only it has OCR 3.1 networking")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	config := &registryConfig{registry: reg, capabilityID: capabilityID, donID: donID, key: ocr3_1ConfigKey}
+	id, err := nodeIdentity(ctx, keystore, config)
+	if err != nil {
+		return nil, err
+	}
+
+	args = wire3_1(args, network, id)
+	if args.KeyValueDatabaseFactory != nil {
+		return libocr.NewOracle(args)
+	}
+
+	dir, err := os.MkdirTemp("", "ocr3_1-kvdb-")
+	if err != nil {
+		return nil, fmt.Errorf("failed to make the directory of the oracle's key value database: %w", err)
+	}
+
+	args.KeyValueDatabaseFactory = keyvaluedatabase.NewPebbleKeyValueDatabaseFactory(dir)
+	oracle, err := libocr.NewOracle(args)
+	if err != nil {
+		return nil, errors.Join(err, os.RemoveAll(dir))
+	}
+
+	return &dirOracle{Oracle: oracle, dir: dir}, nil
+}
+
+// dirOracle is an oracle that keeps its state in dir, which it removes when it closes.
+type dirOracle struct {
+	libocr.Oracle
+	dir string
+}
+
+func (o *dirOracle) Close() error {
+	return errors.Join(o.Oracle.Close(), os.RemoveAll(o.dir))
+}
+
+// wire3_1 is wire for an OCR 3.1 oracle.
+func wire3_1[RI ReportInfo](args libocr.OCR3_1OracleArgs2[RI], network Network, id identity) libocr.OCR3_1OracleArgs2[RI] {
+	args.BinaryNetworkEndpointFactory = network.BinaryNetworkEndpoint2Factory
+	args.V2Bootstrappers = network.V2Bootstrappers
+	args.OffchainKeyring = id.OffchainKeyring
+	args.OnchainKeyring = id.OnchainKeyring[RI]()
+	args.ContractConfigTracker = id.ContractConfigTracker
+	args.OffchainConfigDigester = id.OffchainConfigDigester
+	args.ContractTransmitter = id.Transmitter(args.ContractTransmitter)
+	args.LocalConfig = id.LocalConfig(args.LocalConfig)
+	return args
 }
 
 // wire is args with the parts that are the node's filled in: its networking from network, and its keys, transmit
