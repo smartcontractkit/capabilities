@@ -11,8 +11,9 @@ import (
 )
 
 type network struct {
-	mu   sync.Mutex
-	ocr2 map[endpointKey]*ocr2Endpoint
+	mu     sync.Mutex
+	ocr2   map[endpointKey]*ocr2Endpoint
+	ocr3_1 map[endpointKey]*ocr3_1Endpoint
 }
 
 // embedNetwork is the process's in-process network. It is package-level for the same reason
@@ -21,7 +22,7 @@ type network struct {
 var embedNetwork = newNetwork()
 
 func newNetwork() *network {
-	return &network{ocr2: map[endpointKey]*ocr2Endpoint{}}
+	return &network{ocr2: map[endpointKey]*ocr2Endpoint{}, ocr3_1: map[endpointKey]*ocr3_1Endpoint{}}
 }
 
 // endpointKey identifies one peer's endpoint for one OCR instance. The digest is part of the key

@@ -34,6 +34,8 @@ type Config struct {
 type Network struct {
 	BinaryNetworkEndpointFactory ocrtypes.BinaryNetworkEndpointFactory
 	V2Bootstrappers              []commontypes.BootstrapperLocator
+	// BinaryNetworkEndpoint2Factory is the networking of OCR 3.1 oracles. Only an embedded run has it.
+	BinaryNetworkEndpoint2Factory ocrtypes.BinaryNetworkEndpoint2Factory
 }
 
 // init provides the node's networking however the capability is run: from the node at Config.URL for run and compat,
