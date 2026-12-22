@@ -162,3 +162,5 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
+
+replace github.com/robfig/cron/v3 => github.com/cedric-cordenier/cron/v3 v3.0.0-20261214174346-1d7b66b738e3

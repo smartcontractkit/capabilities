@@ -384,6 +384,16 @@ func TestCronTrigger_RegisterTrigger(t *testing.T) {
 			expectedErr: "[3]InvalidArgument: failed to initialize job: gocron: CronJob: crontab parse failure\nprovided bad location moon: unknown time zone moon",
 		},
 		{
+			name:        "invalid cron schedule - timezone without schedule",
+			schedule:    "TZ=UTC",
+			expectedErr: "[3]InvalidArgument: failed to initialize job: gocron: CronJob: crontab parse failure\nmissing schedule after timezone: TZ=UTC",
+		},
+		{
+			name:        "invalid cron schedule - CRON_TZ without schedule",
+			schedule:    "CRON_TZ=UTC",
+			expectedErr: "[3]InvalidArgument: failed to initialize job: gocron: CronJob: crontab parse failure\nmissing schedule after timezone: CRON_TZ=UTC",
+		},
+		{
 			name:        "invalid cron schedule - exceeds maximum fastest",
 			schedule:    everySecond,
 			expectedErr: "[101]LimitExceeded: maximum fastest cron schedule is 30s",
