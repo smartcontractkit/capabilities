@@ -288,7 +288,7 @@ Call `do.Invoke` in the constructor.
 | `ocr.Network` | [`ocr`](ocr) | The OCR network of the node. Give it to `ocr.NewRegistryOracle`, or to `ocr.NewRegistryOracle3_1` for OCR 3.1. |
 
 OCR 3.1 works only in embed mode, because the node does not supply its network yet. In the other modes,
-`ocr.NewRegistryOracle3_1` returns an error.
+`ocr.NewRegistryOracle3_1` returns an error. [`storage`](../../internalcapabilities/storage) is an example.
 
 If the table gives a package, import it. Its `init` function registers the dependency. If you do not use the package
 directly, use a blank import:

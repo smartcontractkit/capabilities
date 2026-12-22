@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package capabilities.internal.storage.x.v1;
+
+import "capability/feature/feature.proto";
+import "tools/generator/v1alpha/cre_metadata.proto";
+
+option (cre.feature.v1.in_progress) = "kv";
+
+message UpsertRequest {
+  string key = 1 [(cre.feature.v1.field) = "kv"];
+  bytes value = 2 [(cre.feature.v1.field) = "kv"];
+}
+
+message UpsertReply {}
+
+message GetRequest {
+  string key = 1 [(cre.feature.v1.field) = "kv"];
+}
+
+message GetReply {
+  bytes value = 1 [(cre.feature.v1.field) = "kv"];
+  // found is false when nothing is stored under the key.
+  bool found = 2 [(cre.feature.v1.field) = "kv"];
+}
+
+service Client {
+  option (tools.generator.v1alpha.capability) = {
+    mode: MODE_DON
+    capability_id: "storage@1.0.0"
+  };
+
+  rpc Upsert(UpsertRequest) returns (UpsertReply) {
+    option (cre.feature.v1.method) = "kv";
+  }
+
+  rpc Get(GetRequest) returns (GetReply) {
+    option (cre.feature.v1.method) = "kv";
+  }
+}

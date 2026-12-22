@@ -29,6 +29,8 @@ flowchart LR
 	capabilities/internalcapabilities/consensus --> capabilities/libs
 	capabilities/internalcapabilities/consensus --> cre-sdk-go
 	click capabilities/internalcapabilities/consensus href "https://github.com/smartcontractkit/capabilities"
+	capabilities/internalcapabilities/storage --> capabilities/libs
+	click capabilities/internalcapabilities/storage href "https://github.com/smartcontractkit/capabilities"
 	capabilities/libs --> chainlink-common/keystore
 	capabilities/libs --> chainlink-common/x/config
 	click capabilities/libs href "https://github.com/smartcontractkit/capabilities"
@@ -244,6 +246,7 @@ flowchart LR
 		 capabilities/http_trigger
 		 capabilities/integration_tests
 		 capabilities/internalcapabilities/consensus
+		 capabilities/internalcapabilities/storage
 		 capabilities/libs
 		 capabilities/scheduler/cron
 	end
