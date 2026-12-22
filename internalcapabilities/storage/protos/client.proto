@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package capabilities.internal.storage.x.v1;
+
+import "capability/feature/feature.proto";
+import "tools/generator/v1alpha/cre_metadata.proto";
+
+option (cre.feature.v1.in_progress) = "example";
+
+message Request {
+  string message = 1 [(cre.feature.v1.field) = "example"];
+}
+
+message Reply {
+  string message = 1 [(cre.feature.v1.field) = "example"];
+}
+
+service Client {
+  option (tools.generator.v1alpha.capability) = {
+    mode: MODE_DON
+    capability_id: "storage@1.0.0"
+  };
+
+  rpc Execute(Request) returns (Reply) {
+    option (cre.feature.v1.method) = "example";
+  }
+}
