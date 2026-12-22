@@ -203,12 +203,11 @@ func TestAssessFailedTransmission_PriorTxVerification(t *testing.T) {
 
 	v1Reply := func(limit *uint32) *soltypes.GetTransactionReply {
 		reply := txReplyForInstruction(testExpectedReportIx(), nil)
-		reply.Version = firstVersionWithInlineConfig
 		reply.Transaction.AsParsedTransaction.Message.TransactionConfig = soltypes.TransactionConfig{ComputeUnitLimit: limit}
 		return reply
 	}
 
-	t.Run("V1 tx: inline limit is used, ComputeBudget instructions are ignored", func(t *testing.T) {
+	t.Run("V1 tx: inline limit is used", func(t *testing.T) {
 		t.Parallel()
 		enough, low := uint32(300_000), uint32(100_000)
 		d := newWR(t, v1Reply(&enough)).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
@@ -216,12 +215,14 @@ func TestAssessFailedTransmission_PriorTxVerification(t *testing.T) {
 
 		d = newWR(t, v1Reply(&low)).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
 		require.True(t, d.retry)
+	})
 
-		// spoof: advertises a high limit via a no-op ComputeBudget instruction, inline config is unset
-		spoof := txReplyForInstruction(testExpectedReportIx(), &high)
-		spoof.Version = firstVersionWithInlineConfig
-		// inline config left unset => 0 compute units
-		d = newWR(t, spoof).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
+	t.Run("V1 tx: inline limit wins over a ComputeBudget instruction", func(t *testing.T) {
+		t.Parallel()
+		low := uint32(100_000)
+		reply := txReplyForInstruction(testExpectedReportIx(), &high)
+		reply.Transaction.AsParsedTransaction.Message.TransactionConfig = soltypes.TransactionConfig{ComputeUnitLimit: &low}
+		d := newWR(t, reply).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
 		require.True(t, d.retry)
 	})
 }

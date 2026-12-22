@@ -539,14 +539,11 @@ func (wr *WriteReport) fetchPriorTx(ctx context.Context, request *solcap.WriteRe
 		return &priorTxLimit{sig: sig, mismatch: mismatchErr.Error()}, nil
 	}
 
-	if reply.Version >= firstVersionWithInlineConfig {
-		// ComputeBudget instructions are no-ops in such transactions, so only the inline
-		// transaction config counts. An unset limit means 0 compute units in v1.
-		limit := uint32(0)
-		if cfg := msg.TransactionConfig.ComputeUnitLimit; cfg != nil {
-			limit = min(*cfg, computebudget.MAX_COMPUTE_UNIT_LIMIT)
-		}
-		return &priorTxLimit{sig: sig, limit: limit, found: true}, nil
+	// The reply carries no transaction version over the wire, so detect v1 by the inline
+	// transaction config: when present, it is authoritative (ComputeBudget instructions are
+	// no-ops in v1 transactions).
+	if cfg := msg.TransactionConfig.ComputeUnitLimit; cfg != nil {
+		return &priorTxLimit{sig: sig, limit: min(*cfg, computebudget.MAX_COMPUTE_UNIT_LIMIT), found: true}, nil
 	}
 	limit, found, err := computeUnitLimitFromMessage(msg)
 	if err != nil {
