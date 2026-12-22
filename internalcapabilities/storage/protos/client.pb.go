@@ -23,27 +23,28 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type Request struct {
+type UpsertRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Message       string                 `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Request) Reset() {
-	*x = Request{}
+func (x *UpsertRequest) Reset() {
+	*x = UpsertRequest{}
 	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *Request) String() string {
+func (x *UpsertRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Request) ProtoMessage() {}
+func (*UpsertRequest) ProtoMessage() {}
 
-func (x *Request) ProtoReflect() protoreflect.Message {
+func (x *UpsertRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -55,39 +56,45 @@ func (x *Request) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Request.ProtoReflect.Descriptor instead.
-func (*Request) Descriptor() ([]byte, []int) {
+// Deprecated: Use UpsertRequest.ProtoReflect.Descriptor instead.
+func (*UpsertRequest) Descriptor() ([]byte, []int) {
 	return file_capabilities_internal_storage_x_v1_client_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *Request) GetMessage() string {
+func (x *UpsertRequest) GetKey() string {
 	if x != nil {
-		return x.Message
+		return x.Key
 	}
 	return ""
 }
 
-type Reply struct {
+func (x *UpsertRequest) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+type UpsertReply struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Message       string                 `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Reply) Reset() {
-	*x = Reply{}
+func (x *UpsertReply) Reset() {
+	*x = UpsertReply{}
 	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *Reply) String() string {
+func (x *UpsertReply) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Reply) ProtoMessage() {}
+func (*UpsertReply) ProtoMessage() {}
 
-func (x *Reply) ProtoReflect() protoreflect.Message {
+func (x *UpsertReply) ProtoReflect() protoreflect.Message {
 	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -99,29 +106,126 @@ func (x *Reply) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Reply.ProtoReflect.Descriptor instead.
-func (*Reply) Descriptor() ([]byte, []int) {
+// Deprecated: Use UpsertReply.ProtoReflect.Descriptor instead.
+func (*UpsertReply) Descriptor() ([]byte, []int) {
 	return file_capabilities_internal_storage_x_v1_client_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *Reply) GetMessage() string {
+type GetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetRequest) Reset() {
+	*x = GetRequest{}
+	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetRequest) ProtoMessage() {}
+
+func (x *GetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[2]
 	if x != nil {
-		return x.Message
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
+func (*GetRequest) Descriptor() ([]byte, []int) {
+	return file_capabilities_internal_storage_x_v1_client_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *GetRequest) GetKey() string {
+	if x != nil {
+		return x.Key
 	}
 	return ""
+}
+
+type GetReply struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Value []byte                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
+	// found is false when nothing is stored under the key.
+	Found         bool `protobuf:"varint,2,opt,name=found,proto3" json:"found,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetReply) Reset() {
+	*x = GetReply{}
+	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetReply) ProtoMessage() {}
+
+func (x *GetReply) ProtoReflect() protoreflect.Message {
+	mi := &file_capabilities_internal_storage_x_v1_client_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetReply.ProtoReflect.Descriptor instead.
+func (*GetReply) Descriptor() ([]byte, []int) {
+	return file_capabilities_internal_storage_x_v1_client_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *GetReply) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+func (x *GetReply) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
 }
 
 var File_capabilities_internal_storage_x_v1_client_proto protoreflect.FileDescriptor
 
 const file_capabilities_internal_storage_x_v1_client_proto_rawDesc = "" +
 	"\n" +
-	"/capabilities/internal/storage/x/v1/client.proto\x12\"capabilities.internal.storage.x.v1\x1a capability/feature/feature.proto\x1a*tools/generator/v1alpha/cre_metadata.proto\"0\n" +
-	"\aRequest\x12%\n" +
-	"\amessage\x18\x01 \x01(\tB\v\xa2\xbb\x18\aexampleR\amessage\".\n" +
-	"\x05Reply\x12%\n" +
-	"\amessage\x18\x01 \x01(\tB\v\xa2\xbb\x18\aexampleR\amessage2\x8f\x01\n" +
-	"\x06Client\x12n\n" +
-	"\aExecute\x12+.capabilities.internal.storage.x.v1.Request\x1a).capabilities.internal.storage.x.v1.Reply\"\v\xaa\xbb\x18\aexample\x1a\x15\x82\xb5\x18\x11\b\x01\x12\rstorage@1.0.0B\v»\x18\aexampleb\x06proto3"
+	"/capabilities/internal/storage/x/v1/client.proto\x12\"capabilities.internal.storage.x.v1\x1a capability/feature/feature.proto\x1a*tools/generator/v1alpha/cre_metadata.proto\"G\n" +
+	"\rUpsertRequest\x12\x18\n" +
+	"\x03key\x18\x01 \x01(\tB\x06\xa2\xbb\x18\x02kvR\x03key\x12\x1c\n" +
+	"\x05value\x18\x02 \x01(\fB\x06\xa2\xbb\x18\x02kvR\x05value\"\r\n" +
+	"\vUpsertReply\"&\n" +
+	"\n" +
+	"GetRequest\x12\x18\n" +
+	"\x03key\x18\x01 \x01(\tB\x06\xa2\xbb\x18\x02kvR\x03key\"F\n" +
+	"\bGetReply\x12\x1c\n" +
+	"\x05value\x18\x01 \x01(\fB\x06\xa2\xbb\x18\x02kvR\x05value\x12\x1c\n" +
+	"\x05found\x18\x02 \x01(\bB\x06\xa2\xbb\x18\x02kvR\x05found2\x82\x02\n" +
+	"\x06Client\x12t\n" +
+	"\x06Upsert\x121.capabilities.internal.storage.x.v1.UpsertRequest\x1a/.capabilities.internal.storage.x.v1.UpsertReply\"\x06\xaa\xbb\x18\x02kv\x12k\n" +
+	"\x03Get\x12..capabilities.internal.storage.x.v1.GetRequest\x1a,.capabilities.internal.storage.x.v1.GetReply\"\x06\xaa\xbb\x18\x02kv\x1a\x15\x82\xb5\x18\x11\b\x01\x12\rstorage@1.0.0B\x06»\x18\x02kvb\x06proto3"
 
 var (
 	file_capabilities_internal_storage_x_v1_client_proto_rawDescOnce sync.Once
@@ -135,16 +239,20 @@ func file_capabilities_internal_storage_x_v1_client_proto_rawDescGZIP() []byte {
 	return file_capabilities_internal_storage_x_v1_client_proto_rawDescData
 }
 
-var file_capabilities_internal_storage_x_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_capabilities_internal_storage_x_v1_client_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_capabilities_internal_storage_x_v1_client_proto_goTypes = []any{
-	(*Request)(nil), // 0: capabilities.internal.storage.x.v1.Request
-	(*Reply)(nil),   // 1: capabilities.internal.storage.x.v1.Reply
+	(*UpsertRequest)(nil), // 0: capabilities.internal.storage.x.v1.UpsertRequest
+	(*UpsertReply)(nil),   // 1: capabilities.internal.storage.x.v1.UpsertReply
+	(*GetRequest)(nil),    // 2: capabilities.internal.storage.x.v1.GetRequest
+	(*GetReply)(nil),      // 3: capabilities.internal.storage.x.v1.GetReply
 }
 var file_capabilities_internal_storage_x_v1_client_proto_depIdxs = []int32{
-	0, // 0: capabilities.internal.storage.x.v1.Client.Execute:input_type -> capabilities.internal.storage.x.v1.Request
-	1, // 1: capabilities.internal.storage.x.v1.Client.Execute:output_type -> capabilities.internal.storage.x.v1.Reply
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
+	0, // 0: capabilities.internal.storage.x.v1.Client.Upsert:input_type -> capabilities.internal.storage.x.v1.UpsertRequest
+	2, // 1: capabilities.internal.storage.x.v1.Client.Get:input_type -> capabilities.internal.storage.x.v1.GetRequest
+	1, // 2: capabilities.internal.storage.x.v1.Client.Upsert:output_type -> capabilities.internal.storage.x.v1.UpsertReply
+	3, // 3: capabilities.internal.storage.x.v1.Client.Get:output_type -> capabilities.internal.storage.x.v1.GetReply
+	2, // [2:4] is the sub-list for method output_type
+	0, // [0:2] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -161,7 +269,7 @@ func file_capabilities_internal_storage_x_v1_client_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_capabilities_internal_storage_x_v1_client_proto_rawDesc), len(file_capabilities_internal_storage_x_v1_client_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

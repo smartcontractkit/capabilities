@@ -16,6 +16,10 @@ import (
 // has one.
 type ClientInstances []*protos.ClientServer
 
-func (s ClientInstances) Execute(ctx context.Context, metadata capabilities.RequestMetadata, input *protos.Request) (*capabilities.ResponseAndMetadata[*protos.Reply], error) {
-	return instances.TypedExecute[*protos.Reply](ctx, s, "Execute", metadata, input)
+func (s ClientInstances) Upsert(ctx context.Context, metadata capabilities.RequestMetadata, input *protos.UpsertRequest) (*capabilities.ResponseAndMetadata[*protos.UpsertReply], error) {
+	return instances.TypedExecute[*protos.UpsertReply](ctx, s, "Upsert", metadata, input)
+}
+
+func (s ClientInstances) Get(ctx context.Context, metadata capabilities.RequestMetadata, input *protos.GetRequest) (*capabilities.ResponseAndMetadata[*protos.GetReply], error) {
+	return instances.TypedExecute[*protos.GetReply](ctx, s, "Get", metadata, input)
 }

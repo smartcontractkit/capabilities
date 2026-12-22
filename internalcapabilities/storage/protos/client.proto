@@ -5,14 +5,23 @@ package capabilities.internal.storage.x.v1;
 import "capability/feature/feature.proto";
 import "tools/generator/v1alpha/cre_metadata.proto";
 
-option (cre.feature.v1.in_progress) = "example";
+option (cre.feature.v1.in_progress) = "kv";
 
-message Request {
-  string message = 1 [(cre.feature.v1.field) = "example"];
+message UpsertRequest {
+  string key = 1 [(cre.feature.v1.field) = "kv"];
+  bytes value = 2 [(cre.feature.v1.field) = "kv"];
 }
 
-message Reply {
-  string message = 1 [(cre.feature.v1.field) = "example"];
+message UpsertReply {}
+
+message GetRequest {
+  string key = 1 [(cre.feature.v1.field) = "kv"];
+}
+
+message GetReply {
+  bytes value = 1 [(cre.feature.v1.field) = "kv"];
+  // found is false when nothing is stored under the key.
+  bool found = 2 [(cre.feature.v1.field) = "kv"];
 }
 
 service Client {
@@ -21,7 +30,11 @@ service Client {
     capability_id: "storage@1.0.0"
   };
 
-  rpc Execute(Request) returns (Reply) {
-    option (cre.feature.v1.method) = "example";
+  rpc Upsert(UpsertRequest) returns (UpsertReply) {
+    option (cre.feature.v1.method) = "kv";
+  }
+
+  rpc Get(GetRequest) returns (GetReply) {
+    option (cre.feature.v1.method) = "kv";
   }
 }

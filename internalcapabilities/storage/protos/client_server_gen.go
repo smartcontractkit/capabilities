@@ -19,7 +19,9 @@ import (
 // made with its production protos too, and replies with the kind of message the request was.
 
 type ClientCapability interface {
-	Execute(ctx context.Context, metadata capabilities.RequestMetadata, input *Request) (*capabilities.ResponseAndMetadata[*Reply], caperrors.Error)
+	Upsert(ctx context.Context, metadata capabilities.RequestMetadata, input *UpsertRequest) (*capabilities.ResponseAndMetadata[*UpsertReply], caperrors.Error)
+
+	Get(ctx context.Context, metadata capabilities.RequestMetadata, input *GetRequest) (*capabilities.ResponseAndMetadata[*GetReply], caperrors.Error)
 
 	Start(ctx context.Context) error
 	Close() error
@@ -66,7 +68,8 @@ const ClientID = "storage@1.0.0"
 
 func (c *clientCapability) Methods() []capability.Method {
 	return []capability.Method{
-		{Name: "Execute", Trigger: false, Input: &Request{}, Output: &Reply{}},
+		{Name: "Upsert", Trigger: false, Input: &UpsertRequest{}, Output: &UpsertReply{}},
+		{Name: "Get", Trigger: false, Input: &GetRequest{}, Output: &GetReply{}},
 	}
 }
 
@@ -93,18 +96,32 @@ func (c *clientCapability) UnregisterFromWorkflow(ctx context.Context, request c
 func (c *clientCapability) Execute(ctx context.Context, request capabilities.CapabilityRequest) (capabilities.CapabilityResponse, error) {
 	ctx = request.Metadata.ContextWithCRE(ctx)
 	switch request.Method {
-	case "Execute":
-		input := &Request{}
+	case "Upsert":
+		input := &UpsertRequest{}
 		production, err := feature.UnmarshalAny(request.Payload, input)
 		if err != nil {
 			return capabilities.CapabilityResponse{}, fmt.Errorf("failed to read the request: %w", err)
 		}
-		output, caperr := c.ClientCapability.Execute(ctx, request.Metadata, input)
+		output, caperr := c.ClientCapability.Upsert(ctx, request.Metadata, input)
 		if caperr != nil {
 			return capabilities.CapabilityResponse{}, caperr
 		}
 		if output == nil || output.Response == nil {
-			return capabilities.CapabilityResponse{}, fmt.Errorf("Execute returned neither a response nor an error")
+			return capabilities.CapabilityResponse{}, fmt.Errorf("Upsert returned neither a response nor an error")
+		}
+		return server.Respond(output.Response, production, output.ResponseMetadata, output.OCRAttestation)
+	case "Get":
+		input := &GetRequest{}
+		production, err := feature.UnmarshalAny(request.Payload, input)
+		if err != nil {
+			return capabilities.CapabilityResponse{}, fmt.Errorf("failed to read the request: %w", err)
+		}
+		output, caperr := c.ClientCapability.Get(ctx, request.Metadata, input)
+		if caperr != nil {
+			return capabilities.CapabilityResponse{}, caperr
+		}
+		if output == nil || output.Response == nil {
+			return capabilities.CapabilityResponse{}, fmt.Errorf("Get returned neither a response nor an error")
 		}
 		return server.Respond(output.Response, production, output.ResponseMetadata, output.OCRAttestation)
 	default:

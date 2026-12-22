@@ -88,20 +88,20 @@ func newRegistryOracle(i do.Injector) (newOracleFunc, error) {
 	}, nil
 }
 
-// service implements the storage capability.
-// TODO: replace the echoes with what the capability does.
+// service implements the storage capability. Its data is in the key value state of its reporting plugin.
 type service struct {
 	services.Service
 	lggr      logger.Logger
 	cfg       Config
 	newOracle newOracleFunc
 	oracle    libocr.Oracle
+	pending   *pendingRequests
 }
 
 var _ protos.ClientCapability = (*service)(nil)
 
 func newService(lggr logger.Logger, cfg Config, newOracle newOracleFunc) *service {
-	s := &service{lggr: logger.Named(lggr, "Storage"), cfg: cfg, newOracle: newOracle}
+	s := &service{lggr: logger.Named(lggr, "Storage"), cfg: cfg, newOracle: newOracle, pending: newPendingRequests()}
 	s.Service = services.Config{Name: "Client", Start: s.start, Close: s.close}.NewService(lggr)
 	return s
 }
@@ -116,8 +116,8 @@ func (s *service) start(ctx context.Context) error {
 			ContractConfigLoadTimeout:          time.Minute,
 			DefaultMaxDurationInitialization:   time.Minute,
 		},
-		ReportingPluginFactory: pluginFactory{lggr: s.lggr},
-		ContractTransmitter:    transmitter{},
+		ReportingPluginFactory: pluginFactory{pending: s.pending},
+		ContractTransmitter:    transmitter{pending: s.pending},
 		Database:               ocr.NewMemoryDB(s.lggr.Name(), s.lggr),
 		Logger:                 logger.NewOCRWrapper(s.lggr, true, func(string) {}),
 		MetricsRegisterer:      prometheus.DefaultRegisterer,
@@ -140,7 +140,25 @@ func (s *service) Description() string {
 	return "The storage capability"
 }
 
-// Execute replies with the request's message.
-func (s *service) Execute(_ context.Context, _ capabilities.RequestMetadata, input *protos.Request) (*capabilities.ResponseAndMetadata[*protos.Reply], caperrors.Error) {
-	return &capabilities.ResponseAndMetadata[*protos.Reply]{Response: &protos.Reply{Message: input.Message}}, nil
+// Upsert stores the value under the key, replacing any value it has.
+func (s *service) Upsert(ctx context.Context, metadata capabilities.RequestMetadata, input *protos.UpsertRequest) (*capabilities.ResponseAndMetadata[*protos.UpsertReply], caperrors.Error) {
+	if _, err := s.pending.do(ctx, request{ID: requestID(metadata), Upsert: true, Key: input.Key, Value: input.Value}); err != nil {
+		return nil, caperrors.NewPublicSystemError(err, caperrors.Canceled)
+	}
+
+	return &capabilities.ResponseAndMetadata[*protos.UpsertReply]{Response: &protos.UpsertReply{}}, nil
+}
+
+func (s *service) Get(ctx context.Context, metadata capabilities.RequestMetadata, input *protos.GetRequest) (*capabilities.ResponseAndMetadata[*protos.GetReply], caperrors.Error) {
+	resp, err := s.pending.do(ctx, request{ID: requestID(metadata), Key: input.Key})
+	if err != nil {
+		return nil, caperrors.NewPublicSystemError(err, caperrors.Canceled)
+	}
+
+	return &capabilities.ResponseAndMetadata[*protos.GetReply]{Response: &protos.GetReply{Value: resp.Value, Found: resp.Found}}, nil
+}
+
+// requestID is the same on every instance, so the plugin matches their copies of one request.
+func requestID(metadata capabilities.RequestMetadata) string {
+	return metadata.WorkflowExecutionID + "/" + metadata.ReferenceID
 }
