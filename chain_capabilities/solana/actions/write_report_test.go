@@ -810,9 +810,12 @@ func TestWriteReport_MeteringMetadata(t *testing.T) {
 		}, nil)
 
 		txFeeInLamports := uint64(5000)
-		helper.solanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(&soltypes.GetTransactionReply{
-			Meta: &soltypes.TransactionMeta{Fee: txFeeInLamports},
-		}, nil)
+		// a genuine prior attempt: matches the expected instruction and carries a sufficient limit
+		enoughLimit := uint32(1_400_000)
+		priorTx := txReplyForInstruction(testExpectedReportIx(), &enoughLimit)
+		priorTx.Meta.Fee = txFeeInLamports
+		helper.solanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(priorTx, nil)
+		helper.creForwarderClient.On("ExpectedReportInstruction", mock.Anything, mock.Anything, mock.Anything).Return(testExpectedReportIx(), nil)
 
 		reportMetadata := createTestReportMetadata()
 
@@ -903,7 +906,7 @@ func TestPollTransmissionInfo_RaceConditions_Solana(t *testing.T) {
 			Maybe()
 
 		var transmissionID [32]byte
-		info, _, err := wr.pollTransmissionInfo(ctx, transmissionID, 1, 200_000)
+		info, _, err := wr.pollTransmissionInfo(ctx, &solcap.WriteReportRequest{}, transmissionID, 1)
 		require.NoError(t, err)
 		require.True(t, chainStateUpdated.Load(), "chain state should have updated before stage timer returned")
 		require.Equal(t, TransmissionStateSucceeded, info.State)
@@ -926,7 +929,7 @@ func TestPollTransmissionInfo_RaceConditions_Solana(t *testing.T) {
 			Maybe()
 
 		var transmissionID [32]byte
-		_, _, err := wr.pollTransmissionInfo(ctx, transmissionID, 2, 200_000)
+		_, _, err := wr.pollTransmissionInfo(ctx, &solcap.WriteReportRequest{}, transmissionID, 2)
 		require.Greater(t, rpcCalls.Load(), int64(0))
 		require.Error(t, err)
 	})
@@ -1150,29 +1153,10 @@ func (c *capturingBeholderProcessor) Process(_ context.Context, m proto.Message,
 	return nil
 }
 
-// txReplyWithComputeLimitIx builds a GetTransaction reply carrying a SetComputeUnitLimit instruction.
+// txReplyWithComputeLimitIx builds a GetTransaction reply for a v1 transaction that carries the
+// expected report instruction (testExpectedReportIx) with the given inline compute unit limit.
 func txReplyWithComputeLimitIx(limit uint32) *soltypes.GetTransactionReply {
-	ixData := make([]byte, 5)
-	ixData[0] = computebudget.Instruction_SetComputeUnitLimit
-	binary.LittleEndian.PutUint32(ixData[1:], limit)
-	return &soltypes.GetTransactionReply{
-		Meta: &soltypes.TransactionMeta{Fee: 5000},
-		Transaction: &soltypes.TransactionResultEnvelope{
-			AsParsedTransaction: &soltypes.Transaction{
-				Message: soltypes.Message{
-					AccountKeys: soltypes.PublicKeySlice{
-						soltypes.PublicKey(RandomBytes(solana.PublicKeyLength)), // fee payer
-						soltypes.PublicKey(solana.ComputeBudget),
-						soltypes.PublicKey(RandomBytes(solana.PublicKeyLength)), // forwarder program
-					},
-					Instructions: []soltypes.CompiledInstruction{
-						{ProgramIDIndex: 1, Data: ixData},
-						{ProgramIDIndex: 2, Data: RandomBytes(8)},
-					},
-				},
-			},
-		},
-	}
+	return txReplyForInstruction(testExpectedReportIx(), &limit)
 }
 
 func TestComputeUnitLimitFromMessage(t *testing.T) {
@@ -1270,14 +1254,17 @@ func TestAssessFailedTransmission_ComputeLimitCheck(t *testing.T) {
 			return req.Signature == soltypes.Signature(failedSig)
 		})).Return(reply, nil)
 		proc := &capturingBeholderProcessor{}
+		fwd := NewCREForwarderClient_mock(t)
+		fwd.On("ExpectedReportInstruction", mock.Anything, mock.Anything, mock.Anything).Return(testExpectedReportIx(), nil).Maybe()
 		return &WriteReport{
 			SolanaService:     mocks.WrapSolanaService(mockSolanaService),
+			forwarderClient:   fwd,
 			lggr:              logger.Test(t),
 			beholderProcessor: proc,
 			messageBuilder:    monitoring.NewMessageBuilder(types.ChainInfo{}, capabilities.CapabilityInfo{}, ""),
 		}, proc
 	}
-	request := &solcap.WriteReportRequest{ComputeConfig: &solcap.ComputeConfig{ComputeLimit: requestedComputeLimit}}
+	request := &solcap.WriteReportRequest{Receiver: testReceiver[:], ComputeConfig: &solcap.ComputeConfig{ComputeLimit: requestedComputeLimit}}
 	failedInfo := TransmissionInfo{State: TransmissionStateFailed, Signature: failedSig}
 
 	t.Run("prior tx used a lower compute limit than requested => retry (attack case)", func(t *testing.T) {
@@ -1319,14 +1306,11 @@ func TestAssessFailedTransmission_ComputeLimitCheck(t *testing.T) {
 		require.Empty(t, proc.msgs)
 	})
 
-	t.Run("prior tx has no SetComputeUnitLimit instruction => retry, mismatch reported", func(t *testing.T) {
+	t.Run("prior tx has no inline compute unit limit => retry, mismatch reported", func(t *testing.T) {
 		t.Parallel()
-		reply := txReplyWithComputeLimitIx(0)
-		reply.Transaction.AsParsedTransaction.Message.Instructions = []soltypes.CompiledInstruction{
-			{ProgramIDIndex: 2, Data: RandomBytes(8)},
-		}
+		reply := txReplyForInstruction(testExpectedReportIx(), nil)
 		wr, proc := newWriteReportWithPriorTxLimit(t, reply)
-		decision := wr.assessFailedTransmission(t.Context(), request, failedInfo, monitoring.TelemetryContext{}, false, nil)
+		decision := wr.assessFailedTransmission(t.Context(), request, failedInfo, monitoring.TelemetryContext{}, true, nil)
 		require.True(t, decision.retry)
 
 		require.Len(t, proc.msgs, 1)
@@ -1336,11 +1320,11 @@ func TestAssessFailedTransmission_ComputeLimitCheck(t *testing.T) {
 		require.Equal(t, uint32(0), mismatch.GetActualComputeUnitLimit())
 	})
 
-	t.Run("prior tx cannot be parsed => no retry (failure treated as genuine)", func(t *testing.T) {
+	t.Run("prior tx cannot be fetched or parsed => retry", func(t *testing.T) {
 		t.Parallel()
 		wr, proc := newWriteReportWithPriorTxLimit(t, &soltypes.GetTransactionReply{})
 		decision := wr.assessFailedTransmission(t.Context(), request, failedInfo, monitoring.TelemetryContext{}, true, nil)
-		require.False(t, decision.retry)
+		require.True(t, decision.retry)
 		require.Empty(t, proc.msgs)
 	})
 }
@@ -1368,6 +1352,7 @@ func TestWriteReport_FailedTransmissionRetry(t *testing.T) {
 		}, nil).Once()
 
 		// The prior failed tx carried less compute than requested => retry path.
+		helper.creForwarderClient.On("ExpectedReportInstruction", mock.Anything, mock.Anything, mock.Anything).Return(testExpectedReportIx(), nil)
 		helper.solanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(txReplyWithComputeLimitIx(requestedComputeLimit-100_000), nil)
 
 		helper.creForwarderClient.On("InvokeOnReport", mock.Anything, receiverAddress, mock.Anything, writeReportRequest.Report, mock.Anything).Return(&soltypes.SubmitTransactionReply{}, nil)
@@ -1394,6 +1379,7 @@ func TestWriteReport_FailedTransmissionRetry(t *testing.T) {
 			State:     TransmissionStateFailed,
 			Signature: failedSig,
 		}, nil).Once()
+		helper.creForwarderClient.On("ExpectedReportInstruction", mock.Anything, mock.Anything, mock.Anything).Return(testExpectedReportIx(), nil)
 		helper.solanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(txReplyWithComputeLimitIx(requestedComputeLimit), nil)
 
 		result, err := helper.solana.WriteReport(t.Context(), createTestRequestMetadata(reportMetadata), writeReportRequest)
@@ -1401,6 +1387,41 @@ func TestWriteReport_FailedTransmissionRetry(t *testing.T) {
 		require.Equal(t, solcap.TxStatus_TX_STATUS_ABORTED, result.Response.TxStatus)
 		helper.creForwarderClient.AssertNotCalled(t, "InvokeOnReport", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
+}
+
+func TestInvokeOnReport_EncodesV1Transaction(t *testing.T) {
+	t.Parallel()
+
+	mockSvc := mocks.NewSolanaService(t)
+	transmitter := solana.PublicKey{1}
+	forwarderProgram := solana.PublicKey{2}
+	forwarderState := solana.PublicKey{3}
+	receiver := solana.PublicKey{4}
+	fc := newForwarderClient(mocks.WrapSolanaService(mockSvc), logger.Test(t), forwarderProgram, forwarderState, transmitter)
+
+	mockSvc.On("GetAccountInfoWithOpts", mock.Anything, mock.Anything).Return(&soltypes.GetAccountInfoReply{
+		Value: &soltypes.Account{Executable: true},
+	}, nil)
+
+	metadata := createTestReportMetadata()
+	accounts := createTestRemainingAccounts(forwarderState, 1)
+	report := &workflowpb.ReportResponse{
+		RawReport:     buildRawReport(t, metadata, computeAccountHash(accounts), []byte("payload")),
+		ReportContext: RandomBytes(reportContextLen),
+		Sigs:          generateRandomSignatures(),
+	}
+
+	var encoded string
+	mockSvc.On("SubmitTransaction", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+		encoded = args.Get(1).(soltypes.SubmitTransactionRequest).EncodedTransaction
+	}).Return(&soltypes.SubmitTransactionReply{Status: soltypes.TxSuccess}, nil)
+
+	_, err := fc.InvokeOnReport(t.Context(), receiver, accounts, report, nil)
+	require.NoError(t, err)
+
+	tx, err := solana.TransactionFromBase64(encoded)
+	require.NoError(t, err)
+	require.Equal(t, solana.MessageVersionV1, tx.Message.GetVersion())
 }
 
 func TestPayerOutflowLamports(t *testing.T) {

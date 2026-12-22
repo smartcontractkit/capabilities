@@ -28,6 +28,66 @@ func (_m *CREForwarderClient_mock) EXPECT() *CREForwarderClient_mock_Expecter {
 	return &CREForwarderClient_mock_Expecter{mock: &_m.Mock}
 }
 
+// ExpectedReportInstruction provides a mock function with given fields: receiver, meta, report
+func (_m *CREForwarderClient_mock) ExpectedReportInstruction(receiver solana.PublicKey, meta []*chain_capabilitiessolana.AccountMeta, report *sdk.ReportResponse) (*solana.GenericInstruction, error) {
+	ret := _m.Called(receiver, meta, report)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ExpectedReportInstruction")
+	}
+
+	var r0 *solana.GenericInstruction
+	var r1 error
+	if rf, ok := ret.Get(0).(func(solana.PublicKey, []*chain_capabilitiessolana.AccountMeta, *sdk.ReportResponse) (*solana.GenericInstruction, error)); ok {
+		return rf(receiver, meta, report)
+	}
+	if rf, ok := ret.Get(0).(func(solana.PublicKey, []*chain_capabilitiessolana.AccountMeta, *sdk.ReportResponse) *solana.GenericInstruction); ok {
+		r0 = rf(receiver, meta, report)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*solana.GenericInstruction)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(solana.PublicKey, []*chain_capabilitiessolana.AccountMeta, *sdk.ReportResponse) error); ok {
+		r1 = rf(receiver, meta, report)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// CREForwarderClient_mock_ExpectedReportInstruction_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ExpectedReportInstruction'
+type CREForwarderClient_mock_ExpectedReportInstruction_Call struct {
+	*mock.Call
+}
+
+// ExpectedReportInstruction is a helper method to define mock.On call
+//   - receiver solana.PublicKey
+//   - meta []*chain_capabilitiessolana.AccountMeta
+//   - report *sdk.ReportResponse
+func (_e *CREForwarderClient_mock_Expecter) ExpectedReportInstruction(receiver interface{}, meta interface{}, report interface{}) *CREForwarderClient_mock_ExpectedReportInstruction_Call {
+	return &CREForwarderClient_mock_ExpectedReportInstruction_Call{Call: _e.mock.On("ExpectedReportInstruction", receiver, meta, report)}
+}
+
+func (_c *CREForwarderClient_mock_ExpectedReportInstruction_Call) Run(run func(receiver solana.PublicKey, meta []*chain_capabilitiessolana.AccountMeta, report *sdk.ReportResponse)) *CREForwarderClient_mock_ExpectedReportInstruction_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(solana.PublicKey), args[1].([]*chain_capabilitiessolana.AccountMeta), args[2].(*sdk.ReportResponse))
+	})
+	return _c
+}
+
+func (_c *CREForwarderClient_mock_ExpectedReportInstruction_Call) Return(_a0 *solana.GenericInstruction, _a1 error) *CREForwarderClient_mock_ExpectedReportInstruction_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *CREForwarderClient_mock_ExpectedReportInstruction_Call) RunAndReturn(run func(solana.PublicKey, []*chain_capabilitiessolana.AccountMeta, *sdk.ReportResponse) (*solana.GenericInstruction, error)) *CREForwarderClient_mock_ExpectedReportInstruction_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // InvokeOnReport provides a mock function with given fields: ctx, receiver, meta, report, gasConfig
 func (_m *CREForwarderClient_mock) InvokeOnReport(ctx context.Context, receiver solana.PublicKey, meta []*chain_capabilitiessolana.AccountMeta, report *sdk.ReportResponse, gasConfig *chain_capabilitiessolana.ComputeConfig) (*chainssolana.SubmitTransactionReply, error) {
 	ret := _m.Called(ctx, receiver, meta, report, gasConfig)
