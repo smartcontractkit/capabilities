@@ -3728,7 +3728,7 @@ func TestGetAnchoredFromBlock(t *testing.T) {
 				Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: big.NewInt(tc.latest)}}, nil).
 				Once()
 
-			fromBlock, err := (&TxHashRetriever{}).getAnchoredFromBlock(t.Context(), evmService, logger.Test(t), tc.executionTimestamp, tc.forwarderLookbackBlocks, tc.minBlockTime)
+			fromBlock, err := (&TxHashRetriever{lggr: logger.Test(t), evmService: evmService}).getAnchoredFromBlock(t.Context(), tc.executionTimestamp, tc.forwarderLookbackBlocks, tc.minBlockTime)
 			require.NoError(t, err)
 			require.Equal(t, big.NewInt(tc.want), fromBlock)
 		})
@@ -3742,7 +3742,7 @@ func TestGetAnchoredFromBlock(t *testing.T) {
 			Return(&evmtypes.HeaderByNumberReply{}, nil).
 			Once()
 
-		_, err := (&TxHashRetriever{}).getAnchoredFromBlock(t.Context(), evmService, logger.Test(t), time.Now(), 10, 0)
+		_, err := (&TxHashRetriever{lggr: logger.Test(t), evmService: evmService}).getAnchoredFromBlock(t.Context(), time.Now(), 10, 0)
 		require.ErrorContains(t, err, "header is nil")
 	})
 }
