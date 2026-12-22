@@ -810,9 +810,12 @@ func TestWriteReport_MeteringMetadata(t *testing.T) {
 		}, nil)
 
 		txFeeInLamports := uint64(5000)
-		helper.solanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(&soltypes.GetTransactionReply{
-			Meta: &soltypes.TransactionMeta{Fee: txFeeInLamports},
-		}, nil)
+		// a genuine prior attempt: matches the expected instruction and carries a sufficient limit
+		enoughLimit := uint32(1_400_000)
+		priorTx := txReplyForInstruction(testExpectedReportIx(), &enoughLimit)
+		priorTx.Meta.Fee = txFeeInLamports
+		helper.solanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(priorTx, nil)
+		helper.creForwarderClient.On("ExpectedReportInstruction", mock.Anything, mock.Anything, mock.Anything).Return(testExpectedReportIx(), nil)
 
 		reportMetadata := createTestReportMetadata()
 
@@ -1095,7 +1098,7 @@ func TestGetFee(t *testing.T) {
 			Meta: &soltypes.TransactionMeta{Fee: txFeeInLamports},
 		}, nil)
 
-		feeInLamports, err := wr.getFee(t.Context(), sig)
+		feeInLamports, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.NoError(t, err)
 		require.Equal(t, txFeeInLamports, feeInLamports)
 	})
@@ -1115,7 +1118,7 @@ func TestGetFee(t *testing.T) {
 			Meta: &soltypes.TransactionMeta{Fee: txFeeInLamports},
 		}, nil)
 
-		feeInLamports, err := wr.getFee(t.Context(), sig)
+		feeInLamports, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.NoError(t, err)
 		require.Equal(t, txFeeInLamports, feeInLamports)
 	})
@@ -1133,7 +1136,7 @@ func TestGetFee(t *testing.T) {
 		mockSolanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(
 			(*soltypes.GetTransactionReply)(nil), errors.New("rpc error"))
 
-		_, err := wr.getFee(t.Context(), sig)
+		_, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "failed to get transaction")
 	})
@@ -1151,7 +1154,7 @@ func TestGetFee(t *testing.T) {
 		mockSolanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(
 			(*soltypes.GetTransactionReply)(nil), nil)
 
-		_, err := wr.getFee(t.Context(), sig)
+		_, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "empty transaction response")
 	})
@@ -1169,7 +1172,7 @@ func TestGetFee(t *testing.T) {
 		mockSolanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(
 			&soltypes.GetTransactionReply{Meta: nil}, nil)
 
-		_, err := wr.getFee(t.Context(), sig)
+		_, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "empty transaction meta")
 	})
@@ -1230,8 +1233,8 @@ func (c *capturingBeholderProcessor) Process(_ context.Context, m proto.Message,
 	return nil
 }
 
-// txReplyWithComputeLimitIx builds a GetTransaction reply for a legacy transaction that carries the
-// expected report instruction (testExpectedReportIx) preceded by a SetComputeUnitLimit instruction.
+// txReplyWithComputeLimitIx builds a GetTransaction reply for a v1 transaction that carries the
+// expected report instruction (testExpectedReportIx) with the given inline compute unit limit.
 func txReplyWithComputeLimitIx(limit uint32) *soltypes.GetTransactionReply {
 	return txReplyForInstruction(testExpectedReportIx(), &limit)
 }
@@ -1383,11 +1386,11 @@ func TestAssessFailedTransmission_ComputeLimitCheck(t *testing.T) {
 		require.Empty(t, proc.msgs)
 	})
 
-	t.Run("prior tx has no SetComputeUnitLimit instruction => retry, mismatch reported", func(t *testing.T) {
+	t.Run("prior tx has no inline compute unit limit => retry, mismatch reported", func(t *testing.T) {
 		t.Parallel()
 		reply := txReplyForInstruction(testExpectedReportIx(), nil)
 		wr, proc := newWriteReportWithPriorTxLimit(t, reply)
-		decision := wr.assessFailedTransmission(t.Context(), request, failedInfo, monitoring.TelemetryContext{}, false, nil)
+		decision := wr.assessFailedTransmission(t.Context(), request, failedInfo, monitoring.TelemetryContext{}, true, nil)
 		require.True(t, decision.retry)
 
 		require.Len(t, proc.msgs, 1)
@@ -1397,11 +1400,11 @@ func TestAssessFailedTransmission_ComputeLimitCheck(t *testing.T) {
 		require.Equal(t, uint32(0), mismatch.GetActualComputeUnitLimit())
 	})
 
-	t.Run("prior tx cannot be parsed => no retry (failure treated as genuine)", func(t *testing.T) {
+	t.Run("prior tx cannot be fetched or parsed => retry", func(t *testing.T) {
 		t.Parallel()
 		wr, proc := newWriteReportWithPriorTxLimit(t, &soltypes.GetTransactionReply{})
 		decision := wr.assessFailedTransmission(t.Context(), request, failedInfo, monitoring.TelemetryContext{}, true, nil)
-		require.False(t, decision.retry)
+		require.True(t, decision.retry)
 		require.Empty(t, proc.msgs)
 	})
 }
@@ -1499,4 +1502,19 @@ func TestInvokeOnReport_EncodesV1Transaction(t *testing.T) {
 	tx, err := solana.TransactionFromBase64(encoded)
 	require.NoError(t, err)
 	require.Equal(t, solana.MessageVersionV1, tx.Message.GetVersion())
+}
+
+func TestPayerOutflowLamports(t *testing.T) {
+	// Real mainnet tx: fee 5000 + 517575 rent for a created account.
+	require.Equal(t, uint64(522575), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{3047309561, 0}, PostBalances: []uint64{3046786986, 517575},
+	}))
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{Fee: 5000}))
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{100}, PostBalances: []uint64{100, 1},
+	}))
+	// Refund larger than fee must not go below the fee.
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{100}, PostBalances: []uint64{200},
+	}))
 }

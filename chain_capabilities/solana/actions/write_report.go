@@ -26,12 +26,14 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	soltypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/solana"
 	"github.com/smartcontractkit/chainlink-protos/cre/go/sdk"
+	eventspb "github.com/smartcontractkit/chainlink-protos/workflows/go/v2"
 
 	ocrtypes "github.com/smartcontractkit/chainlink-common/pkg/capabilities/consensus/ocr3/types"
 
 	capcommon "github.com/smartcontractkit/capabilities/chain_capabilities/common"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/common/gasmeter"
 	ts "github.com/smartcontractkit/capabilities/chain_capabilities/common/transmission_schedule"
+	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/solana/metering"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/solana/monitoring"
 )
@@ -79,6 +81,9 @@ type WriteReport struct {
 	// executed is set once the execution state account proved the report succeeded onchain during this
 	// execution. It is sticky: a later read from a lagging RPC must never undo it, and we never submit after it.
 	executed bool
+	// txReporter emits ChainTransactionObserved for the transaction this write bills.
+	// Nil when transaction events are disabled.
+	txReporter *txevents.Reporter
 }
 
 func (s *Solana) WriteReport(
@@ -88,29 +93,22 @@ func (s *Solana) WriteReport(
 	ctx = metadata.ContextWithCRE(ctx)
 
 	telemetryContext := monitoring.TelemetryContext{TsStart: time.Now().UnixMilli(), RequestMetadata: metadata}
-	monitoring.EmitInitiated(ctx, s.lggr, s.beholderProcessor, s.messageBuilder.BuildWriteReportInitiated(telemetryContext, input))
 	// 1. Validate inputs
 	err := s.validateInputsAndReportMetadata(ctx, metadata, input)
 	if err != nil {
-		monitoring.LogAndEmitError(ctx, s.lggr, s.beholderProcessor, s.messageBuilder.BuildWriteReportError(telemetryContext, input, "Failed to WriteReport, user error due to invalid request", err.Error(), true))
 		// Since we check if the receiver is executable during inputs validation, it's possible we failed the rpc call to get receiver's account info
 		if !errors.Is(err, ErrRPC) {
 			return nil, NewUserError(err)
 		}
 
 		return nil, GetError(err, false)
-
 	}
 
 	report, billingMetadata, err := s.executeWriteReport(ctx, input, metadata, telemetryContext)
 	if err != nil {
-		isUserError := s.isUserErrorWriteReport(err)
-		monitoring.LogAndEmitError(ctx, s.lggr, s.beholderProcessor,
-			s.messageBuilder.BuildWriteReportError(telemetryContext, input, "Failed to WriteReport while checking if the report exists or trying to publish on chain", err.Error(), isUserError))
-		return nil, GetError(err, isUserError)
+		return nil, GetError(err, s.isUserErrorWriteReport(err))
 	}
 
-	monitoring.LogAndEmitSuccess(ctx, "Successfully WriteReport execution", s.lggr, s.beholderProcessor, s.messageBuilder.BuildWriteReportSuccess(telemetryContext, input))
 	responseAndMetadata := capabilities.ResponseAndMetadata[*solcap.WriteReportReply]{
 		Response:         report,
 		ResponseMetadata: billingMetadata,
@@ -122,6 +120,7 @@ func (s *Solana) WriteReport(
 const UnknownIssueExecutingReceiverContractMessage = "unknown issue execution receiver contract"
 
 func (s *Solana) executeWriteReport(ctx context.Context, request *solcap.WriteReportRequest, metadata capabilities.RequestMetadata, telemetryContext monitoring.TelemetryContext) (*solcap.WriteReportReply, capabilities.ResponseMetadata, error) {
+	lggr := s.messageBuilder.RequestLggr(s.lggr, telemetryContext)
 	wr := &WriteReport{
 		SolanaService:            s.SolanaService,
 		forwarderClient:          s.forwarderClient,
@@ -129,11 +128,12 @@ func (s *Solana) executeWriteReport(ctx context.Context, request *solcap.WriteRe
 		chainSelector:            s.chainSelector,
 		txComputeLimit:           s.txComputeLimit,
 		reportSizeLimit:          s.reportSizeLimit,
-		lggr:                     s.messageBuilder.RequestLggr(s.lggr, telemetryContext),
+		lggr:                     lggr,
 		beholderProcessor:        s.beholderProcessor,
 		messageBuilder:           s.messageBuilder,
 		transmissionScheduler:    s.transmissionScheduler,
 		gasMeter:                 s.gasMeter,
+		txReporter:               txevents.NewReporter(s.txEvents, s.chainSelector, metadata, lggr),
 	}
 
 	return wr.executeWriteReport(ctx, request, telemetryContext, metadata)
@@ -200,7 +200,7 @@ func (wr *WriteReport) executeWriteReport(
 			"returning without a transmission attempt - report already onchain",
 			"signature", transmissionInfo.Signature.String(),
 		)
-		return wr.successWriteReportReply(&transmissionInfo.Signature), wr.meteringFromTxSignature(ctx, telemetryContext, request, transmissionInfo.Signature), nil
+		return wr.successWriteReportReply(&transmissionInfo.Signature), wr.meteringFromTxSignature(ctx, telemetryContext, request, transmissionInfo.Signature, transmissionOutcomeFromState(transmissionInfo.State)), nil
 
 	case TransmissionStateFailed:
 		decision := wr.assessFailedTransmission(ctx, request, transmissionInfo, telemetryContext, userProvidedComputeLimit, prior)
@@ -211,7 +211,7 @@ func (wr *WriteReport) executeWriteReport(
 				"priorTxComputeUnitLimit", decision.priorTxComputeUnitLimit,
 				"requestedComputeUnitLimit", request.ComputeConfig.GetComputeLimit(),
 			)
-			return wr.failedWriteReportReply(&transmissionInfo.Signature, new(UnknownIssueExecutingReceiverContractMessage)), wr.meteringFromTxSignature(ctx, telemetryContext, request, transmissionInfo.Signature), nil
+			return wr.failedWriteReportReply(&transmissionInfo.Signature, new(UnknownIssueExecutingReceiverContractMessage)), wr.meteringFromTxSignature(ctx, telemetryContext, request, transmissionInfo.Signature, transmissionOutcomeFromState(transmissionInfo.State)), nil
 		}
 		wr.lggr.Infow(
 			"prior transmission attempt failed with a lower compute unit limit than requested - retrying",
@@ -262,7 +262,7 @@ func (wr *WriteReport) executeWriteReport(
 		return nil, capabilities.ResponseMetadata{}, fmt.Errorf("failed getting transmission info after submitting report, %w", err)
 	}
 
-	meteringMetadata := wr.meteringFromTxSignature(ctx, telemetryContext, request, last.Signature)
+	meteringMetadata := wr.meteringFromTxSignature(ctx, telemetryContext, request, last.Signature, transmissionOutcomeFromState(last.State))
 
 	switch last.State {
 	case TransmissionStateSucceeded:
@@ -465,12 +465,12 @@ func (wr *WriteReport) assessFailedTransmission(
 		var err error
 		prior, err = wr.fetchPriorTx(ctx, request, transmissionInfo.Signature)
 		if err != nil {
-			wr.lggr.Warnw("Failed to fetch the prior failed transmission tx, treating the failure as genuine",
+			wr.lggr.Warnw("Failed to fetch the prior failed transmission tx - retrying",
 				"error", err.Error(),
 				"signature", transmissionInfo.Signature.String(),
 				"requestedComputeUnitLimit", requestedComputeLimit,
 			)
-			return failedTransmissionDecision{}
+			return failedTransmissionDecision{retry: true}
 		}
 	}
 	priorTxComputeLimit := prior.limit
@@ -535,15 +535,21 @@ func (wr *WriteReport) fetchPriorTx(ctx context.Context, request *solcap.WriteRe
 	if reply.Meta != nil {
 		loaded = reply.Meta.LoadedAddresses
 	}
-	if mismatchErr := verifyPriorTxMatchesExpected(msg, loaded, expected); mismatchErr != nil {
+	if mismatchErr := verifyPriorTxMatchesExpected(reply.Version, msg, loaded, expected); mismatchErr != nil {
 		return &priorTxLimit{sig: sig, mismatch: mismatchErr.Error()}, nil
 	}
 
-	// The reply carries no transaction version over the wire, so detect v1 by the inline
-	// transaction config: when present, it is authoritative (ComputeBudget instructions are
-	// no-ops in v1 transactions).
-	if cfg := msg.TransactionConfig.ComputeUnitLimit; cfg != nil {
-		return &priorTxLimit{sig: sig, limit: min(*cfg, computebudget.MAX_COMPUTE_UNIT_LIMIT), found: true}, nil
+	// GetTransaction replies currently carry no transaction version over the wire, so an inline compute
+	// unit limit also identifies v1. When present it is authoritative: ComputeBudget instructions are
+	// no-ops in v1 transactions.
+	cfg := msg.TransactionConfig.ComputeUnitLimit
+	if cfg != nil || reply.Version >= firstVersionWithInlineConfig {
+		// An unset limit means 0 compute units in v1.
+		limit := uint32(0)
+		if cfg != nil {
+			limit = min(*cfg, computebudget.MAX_COMPUTE_UNIT_LIMIT)
+		}
+		return &priorTxLimit{sig: sig, limit: limit, found: true}, nil
 	}
 	limit, found, err := computeUnitLimitFromMessage(msg)
 	if err != nil {
@@ -561,8 +567,9 @@ type priorTxLimit struct {
 }
 
 // computeUnitLimitFromMessage returns the tx's SetComputeUnitLimit value clamped to the
-// runtime cap, or found=false when absent. For v1 transactions the node's GetTransaction
-// conversion attaches that instruction from the inline TransactionConfig.
+// runtime cap, or found=false when absent. Only valid for legacy/v0 transactions: for v1 the
+// node's GetTransaction conversion copies the inline TransactionConfig into the Message and
+// ComputeBudget instructions are no-ops, so callers must read the inline config instead.
 func computeUnitLimitFromMessage(msg soltypes.Message) (uint32, bool, error) {
 	for _, ix := range msg.Instructions {
 		// Program ids cannot come from address lookup tables; static keys suffice.
@@ -706,34 +713,60 @@ func (wr *WriteReport) waitForExecutedLog(ctx context.Context, transmissionID [3
 // transaction, so that every node reports the gas spent, regardless of which node transmitted.
 // A fee lookup failure is surfaced via monitoring and yields empty metadata instead of
 // failing the reply.
-func (wr *WriteReport) meteringFromTxSignature(ctx context.Context, telemetryContext monitoring.TelemetryContext, request *solcap.WriteReportRequest, sig solana.Signature) capabilities.ResponseMetadata {
-	feeInLamports, err := capcommon.WithQuickRetry(ctx, wr.lggr, func(ctx context.Context) (uint64, error) {
-		return wr.getFee(ctx, sig)
+func (wr *WriteReport) meteringFromTxSignature(ctx context.Context, telemetryContext monitoring.TelemetryContext, request *solcap.WriteReportRequest, sig solana.Signature, outcome eventspb.TransmissionOutcome) capabilities.ResponseMetadata {
+	charged, err := capcommon.WithQuickRetry(ctx, wr.lggr, func(ctx context.Context) (feeAndStatus, error) {
+		fee, txStatus, feeErr := wr.getFeeAndStatus(ctx, sig)
+		return feeAndStatus{fee: fee, status: txStatus}, feeErr
 	})
 	if err != nil {
 		monitoring.LogAndEmitError(ctx, wr.lggr, wr.beholderProcessor, wr.messageBuilder.BuildWriteReportTxFeeCalculationError(telemetryContext, request, sig, err.Error()))
 		return capabilities.ResponseMetadata{}
 	}
-	wr.gasMeter.Emit(ctx, telemetryContext.RequestMetadata, sig.String(), new(big.Int).SetUint64(feeInLamports))
-	return metering.GetResponseMetadataWriteReport(feeInLamports, wr.chainSelector)
+	wr.gasMeter.Emit(ctx, telemetryContext.RequestMetadata, sig.String(), new(big.Int).SetUint64(charged.fee))
+	wr.txReporter.Charged(ctx, sig.String(), charged.status, outcome)
+	return metering.GetResponseMetadataWriteReport(charged.fee, wr.chainSelector)
 }
 
-func (wr *WriteReport) getFee(ctx context.Context, sig solana.Signature) (uint64, error) {
+type feeAndStatus struct {
+	fee    uint64
+	status eventspb.TxStatus
+}
+
+// payerOutflowLamports returns the total lamports the fee payer (account index 0) spent on the
+// transaction: the execution fee plus rent deposited for accounts created by it (e.g. the
+// execution state account and any accounts created by the receiver). It falls back to Meta.Fee
+// when balance data is unavailable.
+func payerOutflowLamports(meta *soltypes.TransactionMeta) uint64 {
+	if len(meta.PreBalances) == 0 || len(meta.PreBalances) != len(meta.PostBalances) {
+		return meta.Fee
+	}
+	pre, post := meta.PreBalances[0], meta.PostBalances[0]
+	if pre <= post || pre-post < meta.Fee {
+		return meta.Fee
+	}
+	return pre - post
+}
+
+func (wr *WriteReport) getFeeAndStatus(ctx context.Context, sig solana.Signature) (uint64, eventspb.TxStatus, error) {
 	tx, err := wr.GetTransaction(ctx, soltypes.GetTransactionRequest{Signature: soltypes.Signature(sig)})
 	if err != nil {
-		return 0, fmt.Errorf("failed to get transaction: %w", err)
+		return 0, eventspb.TxStatus_TX_STATUS_UNSPECIFIED, fmt.Errorf("failed to get transaction: %w", err)
 	}
 	if tx == nil {
-		return 0, errors.New("failed to get transaction fee: empty transaction response")
+		return 0, eventspb.TxStatus_TX_STATUS_UNSPECIFIED, errors.New("failed to get transaction fee: empty transaction response")
 	}
 	if tx.Meta == nil {
-		return 0, errors.New("failed to get transaction fee: empty transaction meta")
+		return 0, eventspb.TxStatus_TX_STATUS_UNSPECIFIED, errors.New("failed to get transaction fee: empty transaction meta")
 	}
 
-	feeInLamports := tx.Meta.Fee
+	feeInLamports := payerOutflowLamports(tx.Meta)
+	status := eventspb.TxStatus_TX_STATUS_SUCCESS
+	if tx.Meta.Err != "" {
+		status = eventspb.TxStatus_TX_STATUS_REVERTED
+	}
 
-	wr.lggr.Debugw("WriteReport fee", "feeInLamports", feeInLamports)
-	return feeInLamports, nil
+	wr.lggr.Debugw("WriteReport fee", "feeInLamports", feeInLamports, "baseFeeInLamports", tx.Meta.Fee, "txStatus", status.String())
+	return feeInLamports, status, nil
 }
 
 func (wr *WriteReport) successWriteReportReply(sig *solana.Signature) *solcap.WriteReportReply {
@@ -759,4 +792,18 @@ func (wr *WriteReport) fatalWriteReportReply(message string) *solcap.WriteReport
 	r.ErrorMessage = new(message)
 
 	return r
+}
+
+// transmissionOutcomeFromState maps the forwarder's transmission state to the event outcome.
+func transmissionOutcomeFromState(state TransmissionState) eventspb.TransmissionOutcome {
+	switch state {
+	case TransmissionStateSucceeded:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_SUCCEEDED
+	case TransmissionStateFailed:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_RECEIVER_REVERTED
+	case TransmissionStateNotAttempted:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_NOT_ATTEMPTED
+	default:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_UNSPECIFIED
+	}
 }

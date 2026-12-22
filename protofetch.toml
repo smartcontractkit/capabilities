@@ -4,7 +4,7 @@ proto_out_dir = ".deps"
 
 [chainlink-protos]
 url = "github.com/smartcontractkit/chainlink-protos"
-revision = "e622e8b83b6b28c99a9c12270e4d5a39c87381af"
+revision = "353e61fe935abd49931cfde2f8c26d2d6c2e6485"
 content_roots = ["/cre"]
 # Capabilities' protos are their own, not chainlink-protos' copies, which are at the same paths.
 deny_policies = ["/capabilities/*"]

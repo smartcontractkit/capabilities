@@ -5,11 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/beholder"
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
@@ -19,6 +21,7 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/contexts"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
+	eventspb "github.com/smartcontractkit/chainlink-protos/workflows/go/v2"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	evmtypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/evm"
@@ -27,6 +30,7 @@ import (
 	capcommon "github.com/smartcontractkit/capabilities/chain_capabilities/common"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/common/gasmeter"
 	ts "github.com/smartcontractkit/capabilities/chain_capabilities/common/transmission_schedule"
+	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 
 	"github.com/smartcontractkit/capabilities/chain_capabilities/evm/internal/contracts"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/evm/metering"
@@ -35,26 +39,35 @@ import (
 
 const UnknownIssueExecutingReceiverContractMessage = "receiver contract execution failure"
 
+const microsecondsPerSecond = uint64(time.Second / time.Microsecond)
+
 // ErrUnexpectedSuccessfulTransmission indicates we expected a failed transmission but found a successful one
 var ErrUnexpectedSuccessfulTransmission = errors.New("unexpected successful transmission")
 
 type WriteReport struct {
 	types.EVMService
-	forwarderClient    contracts.CREForwarderClient
-	ReceiverGasMinimum uint64
-	chainSelector      uint64
+	forwarderClient      contracts.CREForwarderClient
+	ReceiverGasMinimum   uint64
+	forwarderGasOverhead uint64
+	disableGasLimitCheck bool
+	chainSelector        uint64
 
 	lggr              logger.SugaredLogger
 	beholderProcessor beholder.ProtoProcessor
 	messageBuilder    *monitoring.MessageBuilder
 
-	txGasLimit             limits.BoundLimiter[uint64]
-	reportSizeLimit        limits.BoundLimiter[commoncfg.Size]
-	writeReportL1FeeActive limits.RangeLimiter[commoncfg.Timestamp]
-	transmissionScheduler  ts.TransmissionScheduler
-	executionTimestamp     time.Time
+	txGasLimit                      limits.BoundLimiter[uint64]
+	reportSizeLimit                 limits.BoundLimiter[commoncfg.Size]
+	writeReportL1FeeActive          limits.RangeLimiter[commoncfg.Timestamp]
+	writeReportBlockTimestampActive limits.RangeLimiter[commoncfg.Timestamp]
+	transmissionScheduler           ts.TransmissionScheduler
+	executionTimestamp              time.Time
 
 	gasMeter *gasmeter.Meter
+
+	// txReporter emits ChainTransactionObserved for the transaction this write bills.
+	// Nil when transaction events are disabled.
+	txReporter *txevents.Reporter
 }
 
 func (e *EVM) WriteReport(ctx context.Context, metadata capabilities.RequestMetadata, input *evm.WriteReportRequest) (*capabilities.ResponseAndMetadata[*evm.WriteReportReply], caperrors.Error) {
@@ -85,22 +98,27 @@ func (e *EVM) WriteReport(ctx context.Context, metadata capabilities.RequestMeta
 }
 
 func (e *EVM) executeWriteReport(ctx context.Context, request *evm.WriteReportRequest, metadata capabilities.RequestMetadata, telemetryContext monitoring.TelemetryContext) (*evm.WriteReportReply, capabilities.ResponseMetadata, error) {
+	lggr := e.messageBuilder.RequestLggr(e.lggr, telemetryContext)
 	wr := &WriteReport{
-		EVMService:         e.EVMService,
-		forwarderClient:    e.forwarderClient,
-		ReceiverGasMinimum: e.ReceiverGasMinimum,
-		chainSelector:      e.chainSelector,
+		EVMService:           e.EVMService,
+		forwarderClient:      e.forwarderClient,
+		ReceiverGasMinimum:   e.ReceiverGasMinimum,
+		forwarderGasOverhead: e.forwarderGasOverhead,
+		disableGasLimitCheck: e.disableGasLimitCheck,
+		chainSelector:        e.chainSelector,
 
-		lggr:              e.messageBuilder.RequestLggr(e.lggr, telemetryContext),
+		lggr:              lggr,
 		beholderProcessor: e.beholderProcessor,
 		messageBuilder:    e.messageBuilder,
 
-		txGasLimit:             e.txGasLimit,
-		reportSizeLimit:        e.reportSizeLimit,
-		writeReportL1FeeActive: e.writeReportL1FeeActive,
-		transmissionScheduler:  e.transmissionScheduler,
-		executionTimestamp:     metadata.ExecutionTimestamp,
-		gasMeter:               e.gasMeter,
+		txGasLimit:                      e.txGasLimit,
+		reportSizeLimit:                 e.reportSizeLimit,
+		writeReportL1FeeActive:          e.writeReportL1FeeActive,
+		writeReportBlockTimestampActive: e.writeReportBlockTimestampActive,
+		transmissionScheduler:           e.transmissionScheduler,
+		executionTimestamp:              metadata.ExecutionTimestamp,
+		gasMeter:                        e.gasMeter,
+		txReporter:                      txevents.NewReporter(e.txEvents, e.chainSelector, metadata, lggr),
 	}
 
 	return wr.executeWriteReport(ctx, request, metadata, telemetryContext)
@@ -151,9 +169,9 @@ func (e *WriteReport) executeWriteReport(ctx context.Context, request *evm.Write
 		if err != nil {
 			return nil, capabilities.ResponseMetadata{}, err
 		}
-		return reply, e.meteringFromReply(ctx, metadata, reply), nil
+		return reply, e.meteringFromReply(ctx, metadata, reply, transmissionOutcomeFromState(contracts.TransmissionStateSucceeded)), nil
 	case contracts.TransmissionStateInvalidReceiver:
-		txHash, err := txHashRetriever.GetFailedTransmissionHash(ctx)
+		txHash, _, err := txHashRetriever.GetFailedTransmissionHash(ctx, true)
 		if err != nil {
 			if errors.Is(err, ErrUnexpectedSuccessfulTransmission) {
 				monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport unexpected successful transmission", err.Error()))
@@ -170,35 +188,28 @@ func (e *WriteReport) executeWriteReport(ctx context.Context, request *evm.Write
 			// though the receipt/fee lookup failed (e.g. flaky RPC), as a user error.
 			return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(transmissionInfo, transmissionID, err)
 		}
-		return reply, e.meteringFromReply(ctx, metadata, reply), nil
+		return reply, e.meteringFromReply(ctx, metadata, reply, transmissionOutcomeFromState(transmissionInfo.State)), nil
 	case contracts.TransmissionStateFailed:
-		hadEnoughGas, calculatedReceiverGasBudget := e.attemptHadEnoughGas(request, transmissionInfo)
-		if hadEnoughGas {
-			txHash, err := txHashRetriever.GetFailedTransmissionHash(ctx)
-			if err != nil {
-				if errors.Is(err, ErrUnexpectedSuccessfulTransmission) {
-					monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport unexpected successful transmission", err.Error()))
-				} else {
-					e.lggr.Errorw("Returning without a transmission attempt - prior transmission failed with sufficient gas, but failed to retrieve its tx hash", "error", err.Error(), "receiverGasBudget", calculatedReceiverGasBudget, "transmissionReceiverGasBudget", transmissionInfo.GasLimit)
-				}
-				return nil, capabilities.ResponseMetadata{}, err
-			}
-
+		decision, err := e.assessFailedTransmission(ctx, request, transmissionInfo, txHashRetriever, telemetryContext)
+		if err != nil {
+			return nil, capabilities.ResponseMetadata{}, err
+		}
+		if !decision.retry {
 			e.lggr.Infow("Returning without a transmission attempt - prior transmission failed with sufficient gas",
-				"txHash", common.Bytes2Hex(txHash[:]),
-				"receiverGasBudget", calculatedReceiverGasBudget,
+				"requestedGasLimit", request.GasConfig.GetGasLimit(),
+				"priorTxGasLimit", decision.priorTxGas,
 				"transmissionReceiverGasBudget", transmissionInfo.GasLimit,
 			)
-			reply, err := e.buildRevertReplyFromTx(ctx, *txHash, transmissionInfo, transmissionID)
+			reply, err := e.buildRevertReplyFromTx(ctx, decision.priorTxHash, transmissionInfo, transmissionID)
 			if err != nil {
 				// The receiver reverted despite sufficient gas (user contract fault); surface the
 				// reason even if the receipt/fee lookup failed, as a user error.
 				return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(transmissionInfo, transmissionID, err)
 			}
-			return reply, e.meteringFromReply(ctx, metadata, reply), nil
+			return reply, e.meteringFromReply(ctx, metadata, reply, transmissionOutcomeFromState(transmissionInfo.State)), nil
 		}
 		monitoring.LogAndEmitSuccess(ctx, "Retrying a failed transmission after prior attempt had insufficient receiver gas", e.lggr, e.beholderProcessor,
-			e.messageBuilder.BuildWriteReportInsufficientGasRetry(telemetryContext, request, calculatedReceiverGasBudget, transmissionInfo.GasLimit, queuePosition))
+			e.messageBuilder.BuildWriteReportInsufficientGasRetry(telemetryContext, request, request.GasConfig.GetGasLimit(), transmissionInfo.GasLimit, queuePosition))
 	default:
 		errorMsg := getInvalidStateErrorMessage(transmissionInfo.State)
 		monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport invalid transmission state", errorMsg))
@@ -254,12 +265,12 @@ func (e *WriteReport) executeWriteReport(ctx context.Context, request *evm.Write
 		if err != nil {
 			return nil, capabilities.ResponseMetadata{}, err
 		}
-		return reply, e.meteringFromReply(ctx, metadata, reply), nil
+		return reply, e.meteringFromReply(ctx, metadata, reply, transmissionOutcomeFromState(newTransmissionInfo.State)), nil
 	case contracts.TransmissionStateFailed, contracts.TransmissionStateInvalidReceiver:
 		txHash := &transactionResult.TxHash
 		// if this is a re-attempt find the original failed tx hash
 		if queuePosition > 0 {
-			originalTxHash, err := txHashRetriever.GetFailedTransmissionHash(ctx)
+			originalTxHash, _, err := txHashRetriever.GetFailedTransmissionHash(ctx, true)
 			if err != nil {
 				if errors.Is(err, ErrUnexpectedSuccessfulTransmission) {
 					monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport unexpected successful transmission", err.Error()))
@@ -278,7 +289,7 @@ func (e *WriteReport) executeWriteReport(ctx context.Context, request *evm.Write
 			// user learns the cause even if the receipt/fee lookup failed, as a user error.
 			return nil, capabilities.ResponseMetadata{}, revertReplyBuildError(newTransmissionInfo, transmissionID, err)
 		}
-		return reply, e.meteringFromReply(ctx, metadata, reply), nil
+		return reply, e.meteringFromReply(ctx, metadata, reply, transmissionOutcomeFromState(newTransmissionInfo.State)), nil
 	default:
 		errorMsg := getInvalidStateErrorMessage(newTransmissionInfo.State)
 		monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, newTransmissionInfo, fmt.Sprintf("WriteReport invalid transmission state with tx status: %d", transactionResult.TxStatus), errorMsg))
@@ -351,21 +362,19 @@ func (e *WriteReport) pollTransmissionInfo(
 			case contracts.TransmissionStateSucceeded, contracts.TransmissionStateInvalidReceiver:
 				return lastValidInfo, nil
 			case contracts.TransmissionStateFailed:
-				hadEnoughGas, calculatedReceiverGasBudget := e.attemptHadEnoughGas(request, lastValidInfo)
-				// none of the previous nodes will try to resend this transmission, so we can stop polling early
-				if hadEnoughGas {
-					return lastValidInfo, nil
-				}
-				_, count, err := txHashRetriever.GetFailedTransmissionHashWithCount(ctx)
+				priorTxHash, count, err := txHashRetriever.GetFailedTransmissionHash(ctx, false)
 				if err != nil {
 					e.lggr.Debugw("Failed to get tx hash and attempt count during polling", "error", err)
 				} else if count >= queuePosition {
 					e.lggr.Infow("Stopping poll - all prior nodes in queue finished their transmission attempts",
 						"queuePosition", queuePosition,
 						"failedAttemptCount", count,
-						"calculatedReceiverGasBudget", calculatedReceiverGasBudget,
-						"transmissionReceiverGasBudget", lastValidInfo.GasLimit,
 					)
+					return lastValidInfo, nil
+				} else if e.priorAttemptHadSufficientGas(ctx, request, *priorTxHash) {
+					// A retry would not deliver more gas than the failed attempt had, so none of the
+					// previous nodes will resend this transmission and we can stop polling early.
+					// The authoritative decision is made after polling (see assessFailedTransmission).
 					return lastValidInfo, nil
 				}
 			case contracts.TransmissionStateNotAttempted:
@@ -420,18 +429,102 @@ func getInvalidStateErrorMessage(state contracts.TransmissionState) string {
 	return fmt.Sprintf("unexpected transmission state: %v", state)
 }
 
-// attemptHadEnoughGas reports whether a prior failed transmission used sufficient receiver gas,
-// meaning a resubmit would not help (e.g. receiver contract revert).
-// The second return value is the receiver gas budget derived from the request.
-func (e *WriteReport) attemptHadEnoughGas(request *evm.WriteReportRequest, info contracts.TransmissionInfo) (bool, uint64) {
-	receiverGasBudget := e.ReceiverGasMinimum + contracts.ForwarderContractLogicGasCost
-	if request.GasConfig != nil && request.GasConfig.GasLimit > receiverGasBudget {
-		receiverGasBudget = request.GasConfig.GasLimit - contracts.ForwarderContractLogicGasCost
+// failedTransmissionDecision is the outcome of assessing a failed transmission: either the
+// failure is genuine (retry=false, priorTxHash identifies the failed attempt) or a retry can
+// deliver more receiver gas than the failed attempt got (retry=true).
+type failedTransmissionDecision struct {
+	retry bool
+	// priorTxHash is the failed attempt's tx hash, set when retry=false.
+	priorTxHash evmtypes.Hash
+	// priorTxGas is the failed attempt tx's onchain gas limit; 0 when it was not fetched
+	// (gas limit check disabled, or the tx could not be read).
+	priorTxGas uint64
+}
+
+// assessFailedTransmission decides whether a failed transmission should be retried.
+//
+// The verdict answers one question: would our resubmission deliver more receiver gas than
+// the failed attempt got? A retry sends the identical report through the identical forwarder,
+// and every honest node sends the same gas limit, so the answer reduces to comparing the prior
+// tx's actual onchain gas limit (consensus data the previous submitter cannot misreport) with
+// the request's gas limit. Retry only if the prior tx used less. Any inequality — lower or
+// higher — is anomalous and emits a warn log plus a gas mismatch metric.
+//
+// If the prior tx's gas limit cannot be read, we retry: the resubmission carries at least the
+// gas the failed attempt had, at the cost of a possibly redundant transaction. With
+// disableGasLimitCheck (chains that don't honor a per-tx gas limit) the failed attempt is
+// treated as having had sufficient gas and is never retried.
+func (e *WriteReport) assessFailedTransmission(ctx context.Context, request *evm.WriteReportRequest, transmissionInfo contracts.TransmissionInfo, txHashRetriever TxHashRetriever, telemetryContext monitoring.TelemetryContext) (failedTransmissionDecision, error) {
+	priorTxHash, _, err := txHashRetriever.GetFailedTransmissionHash(ctx, true)
+	if err != nil {
+		if errors.Is(err, ErrUnexpectedSuccessfulTransmission) {
+			monitoring.LogAndEmitError(ctx, e.lggr, e.beholderProcessor, e.messageBuilder.BuildWriteReportInvalidTransmissionState(telemetryContext, request, transmissionInfo, "WriteReport unexpected successful transmission", err.Error()))
+		} else {
+			e.lggr.Errorw("Failed to retrieve the prior failed transmission's tx hash", "error", err.Error(), "transmissionReceiverGasBudget", transmissionInfo.GasLimit)
+		}
+		return failedTransmissionDecision{}, err
 	}
-	if info.GasLimit == nil {
-		return false, receiverGasBudget
+
+	if e.disableGasLimitCheck {
+		return failedTransmissionDecision{priorTxHash: *priorTxHash}, nil
 	}
-	return info.GasLimit.Uint64() > receiverGasBudget, receiverGasBudget
+
+	priorTxGas, gasErr := e.fetchTxGasLimit(ctx, *priorTxHash)
+	if gasErr != nil {
+		e.lggr.Warnw("Failed to fetch the prior failed transmission tx's gas limit, retrying the transmission", "error", gasErr, "txHash", common.Bytes2Hex(priorTxHash[:]))
+		return failedTransmissionDecision{retry: true, priorTxHash: *priorTxHash}, nil
+	}
+
+	requestedGasLimit := request.GasConfig.GetGasLimit()
+	if priorTxGas != requestedGasLimit {
+		e.warnGasMismatch(ctx, telemetryContext, request, *priorTxHash, requestedGasLimit, priorTxGas)
+	}
+	return failedTransmissionDecision{
+		retry:       priorTxGas < requestedGasLimit,
+		priorTxHash: *priorTxHash,
+		priorTxGas:  priorTxGas,
+	}, nil
+}
+
+// priorAttemptHadSufficientGas reports whether the failed prior tx was sent with at least the
+// requested gas limit, i.e. a retry would not deliver more gas. Used only as the polling
+// early-exit heuristic, so it makes a single read attempt and reports false on any failure.
+// With the gas limit check disabled the prior attempt is assumed to have had enough gas.
+func (e *WriteReport) priorAttemptHadSufficientGas(ctx context.Context, request *evm.WriteReportRequest, priorTxHash evmtypes.Hash) bool {
+	if e.disableGasLimitCheck {
+		return true
+	}
+	tx, err := e.GetTransactionByHash(ctx, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false})
+	if err != nil {
+		e.lggr.Debugw("Failed to fetch the prior failed transmission tx during polling", "error", err, "txHash", common.Bytes2Hex(priorTxHash[:]))
+		return false
+	}
+	return tx.Gas >= request.GasConfig.GetGasLimit()
+}
+
+// warnGasMismatch reports a prior tx whose onchain gas limit differs from the requested one.
+func (e *WriteReport) warnGasMismatch(ctx context.Context, telemetryContext monitoring.TelemetryContext, request *evm.WriteReportRequest, txHash evmtypes.Hash, requestedGasLimit, actualTxGasLimit uint64) {
+	e.lggr.Warnw("Gas mismatch: prior transmission tx gas limit does not match the requested gas limit",
+		"txHash", common.Bytes2Hex(txHash[:]),
+		"priorTxGasLimit", actualTxGasLimit,
+		"requestedGasLimit", requestedGasLimit,
+	)
+	monitoring.EmitInitiated(ctx, e.lggr, e.beholderProcessor,
+		e.messageBuilder.BuildWriteReportGasMismatch(telemetryContext, request, common.Bytes2Hex(txHash[:]), requestedGasLimit, actualTxGasLimit))
+}
+
+// fetchTxGasLimit reads a transaction's gas limit from chain.
+func (e *WriteReport) fetchTxGasLimit(ctx context.Context, txHash evmtypes.Hash) (uint64, error) {
+	tx, err := capcommon.WithQuickRetry(ctx, e.lggr, func(ctx context.Context) (*evmtypes.Transaction, error) {
+		return e.GetTransactionByHash(ctx, evmtypes.GetTransactionByHashRequest{
+			Hash:       txHash,
+			IsExternal: false, // gas limit is needed for the retry decision, not user output
+		})
+	})
+	if err != nil {
+		return 0, err
+	}
+	return tx.Gas, nil
 }
 
 func getTransmissionID(workflowExecutionID string, request *evm.WriteReportRequest) (contracts.TransmissionID, error) {
@@ -513,12 +606,22 @@ func (e *WriteReport) replyFromReceipt(ctx context.Context, txHash evmtypes.Hash
 		txStatus = evm.TxStatus_TX_STATUS_REVERTED
 	}
 
-	e.lggr.Infow("Successfully fetched tx receipt",
+	blockTimestamp, err := e.maybeBlockTimestamp(ctx, txReceipt)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get block timestamp for tx hash 0x%x: %w", txHash[:], err)
+	}
+
+	logAttrs := []any{
 		"txHash", hex.EncodeToString(txHash[:]),
 		"txStatus", txReceipt.Status,
 		"transactionFeeWei", transactionFee.TransactionFee.String(),
 		"receiverStatus", receiverStatus,
-		"errorMessage", message)
+		"errorMessage", message,
+	}
+	if blockTimestamp != nil {
+		logAttrs = append(logAttrs, "blockTimestamp", *blockTimestamp)
+	}
+	e.lggr.Infow("Successfully fetched tx receipt", logAttrs...)
 
 	return &evm.WriteReportReply{
 		TxHash:                          (txHash)[:],
@@ -526,21 +629,96 @@ func (e *WriteReport) replyFromReceipt(ctx context.Context, txHash evmtypes.Hash
 		TransactionFee:                  pb.NewBigIntFromInt(transactionFee.TransactionFee),
 		ReceiverContractExecutionStatus: &receiverStatus,
 		ErrorMessage:                    message,
+		BlockTimestamp:                  blockTimestamp,
 	}, nil
+}
+
+// maybeBlockTimestamp returns the tx's block timestamp in microseconds, or nil if the feature is
+// inactive. Lookup failures are errors so a node never replies without the field.
+func (e *WriteReport) maybeBlockTimestamp(ctx context.Context, txReceipt *evmtypes.Receipt) (*uint64, error) {
+	if !e.includeBlockTimestampInReply(ctx) {
+		e.lggr.Debugw("WriteReport block timestamp feature flag is inactive; omitting block_timestamp from reply")
+		return nil, nil
+	}
+
+	if txReceipt.BlockNumber == nil || txReceipt.BlockNumber.Sign() <= 0 {
+		return nil, fmt.Errorf("receipt has no valid block number: %v", txReceipt.BlockNumber)
+	}
+
+	header, err := capcommon.WithQuickRetry(ctx, e.lggr, func(ctx context.Context) (*evmtypes.Header, error) {
+		reply, err := e.HeaderByNumber(ctx, evmtypes.HeaderByNumberRequest{Number: txReceipt.BlockNumber})
+		if err != nil {
+			return nil, err
+		}
+		if reply == nil || reply.Header == nil {
+			return nil, errors.New("empty header returned")
+		}
+		// The header is fetched by number, so a different hash means it is another block at this
+		// height (RPC lag or reorg); retry rather than return that block's timestamp.
+		if reply.Header.Hash != (evmtypes.Hash{}) && txReceipt.BlockHash != (evmtypes.Hash{}) && reply.Header.Hash != txReceipt.BlockHash {
+			return nil, fmt.Errorf("header hash 0x%x does not match receipt block hash 0x%x", reply.Header.Hash[:], txReceipt.BlockHash[:])
+		}
+		return reply.Header, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get block header %s: %w", txReceipt.BlockNumber.String(), err)
+	}
+	if header.Timestamp == 0 || header.Timestamp > math.MaxUint64/microsecondsPerSecond {
+		return nil, fmt.Errorf("invalid timestamp %d in block header %s", header.Timestamp, txReceipt.BlockNumber.String())
+	}
+	return new(header.Timestamp * microsecondsPerSecond), nil
+}
+
+func (e *WriteReport) includeBlockTimestampInReply(ctx context.Context) bool {
+	if e.writeReportBlockTimestampActive == nil {
+		return false
+	}
+	if e.executionTimestamp.IsZero() {
+		e.lggr.Errorw("ExecutionTimestamp is zero")
+	}
+	return e.writeReportBlockTimestampActive.Check(ctx, commoncfg.NewTimestamp(e.executionTimestamp)) == nil
 }
 
 // meteringFromReply returns billing metadata carrying the on-chain transaction fee contained
 // in the reply, so that every node reports the gas spent on chain, regardless of which node
 // transmitted. Deriving it from the reply guarantees the metered fee matches the reply's
 // TransactionFee. An absent fee yields empty metadata.
-func (e *WriteReport) meteringFromReply(ctx context.Context, metadata capabilities.RequestMetadata, reply *evm.WriteReportReply) capabilities.ResponseMetadata {
+func (e *WriteReport) meteringFromReply(ctx context.Context, metadata capabilities.RequestMetadata, reply *evm.WriteReportReply, outcome eventspb.TransmissionOutcome) capabilities.ResponseMetadata {
 	feeInWei := pb.NewIntFromBigInt(reply.TransactionFee)
 	if feeInWei == nil {
 		e.lggr.Warnw("Transaction fee unavailable in reply; skipping metering", "txHash", hex.EncodeToString(reply.TxHash))
 		return capabilities.ResponseMetadata{}
 	}
 	e.gasMeter.Emit(ctx, metadata, hex.EncodeToString(reply.TxHash), feeInWei)
+	e.txReporter.Charged(ctx, hexutil.Encode(reply.TxHash), txStatusFromReply(reply.TxStatus), outcome)
 	return metering.GetResponseMetadataWriteReport(feeInWei, e.chainSelector)
+}
+
+// transmissionOutcomeFromState maps the forwarder's transmission state to the event outcome.
+func transmissionOutcomeFromState(state contracts.TransmissionState) eventspb.TransmissionOutcome {
+	switch state {
+	case contracts.TransmissionStateSucceeded:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_SUCCEEDED
+	case contracts.TransmissionStateFailed:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_RECEIVER_REVERTED
+	case contracts.TransmissionStateInvalidReceiver:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_INVALID_RECEIVER
+	case contracts.TransmissionStateNotAttempted:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_NOT_ATTEMPTED
+	default:
+		return eventspb.TransmissionOutcome_TRANSMISSION_OUTCOME_UNSPECIFIED
+	}
+}
+
+func txStatusFromReply(s evm.TxStatus) eventspb.TxStatus {
+	switch s {
+	case evm.TxStatus_TX_STATUS_SUCCESS:
+		return eventspb.TxStatus_TX_STATUS_SUCCESS
+	case evm.TxStatus_TX_STATUS_REVERTED:
+		return eventspb.TxStatus_TX_STATUS_REVERTED
+	default:
+		return eventspb.TxStatus_TX_STATUS_UNSPECIFIED
+	}
 }
 
 func (e *WriteReport) includeL1FeeInReceiptFee(ctx context.Context) bool {
@@ -571,8 +749,8 @@ func (e *EVM) validateInputsAndReportMetadata(requestMetadata capabilities.Reque
 		return err
 	}
 
-	if request.GasConfig != nil && request.GasConfig.GasLimit != 0 && request.GasConfig.GasLimit < e.ReceiverGasMinimum+contracts.ForwarderContractLogicGasCost {
-		return fmt.Errorf("gas limit is %d, which is lower than minimum gas limit of: %d, for unbounded gas leave the gas limit as nil or 0", request.GasConfig.GasLimit, e.ReceiverGasMinimum+contracts.ForwarderContractLogicGasCost)
+	if request.GasConfig != nil && request.GasConfig.GasLimit != 0 && request.GasConfig.GasLimit < e.ReceiverGasMinimum+e.forwarderGasOverhead {
+		return fmt.Errorf("gas limit is %d, which is lower than minimum gas limit of: %d, for unbounded gas leave the gas limit as nil or 0", request.GasConfig.GasLimit, e.ReceiverGasMinimum+e.forwarderGasOverhead)
 	}
 
 	return nil
@@ -661,21 +839,34 @@ const failedToRetrieveTxHashErrorMessage = "failed to retrieve tx hash for repor
 
 // fetchAndParseLogs retrieves ReportProcessed logs with retry logic and parses them into logDetails.
 // Returns an error if no logs are found or if any log data is malformed.
-func (thr *TxHashRetriever) fetchAndParseLogs(ctx context.Context) (logDetailsList, error) {
-	logs, err := capcommon.WithPollingRetry(ctx, thr.lggr, func(ctx context.Context) ([]*evmtypes.Log, error) {
-		retrievedLogs, retrieveErr := thr.keystoneForwarderClient.GetReportProcessedEvents(ctx, thr.transmissionID.Receiver, thr.transmissionID.WorkflowExecutionID, thr.transmissionID.ReportID)
-		if retrieveErr != nil {
-			return nil, retrieveErr
-		}
-		if len(retrievedLogs) == 0 {
-			return nil, errors.New("no logs found yet, retrying")
-		}
-		return retrievedLogs, nil
-	})
+func (thr *TxHashRetriever) fetchAndParseLogs(ctx context.Context, retry bool) (logDetailsList, error) {
+	var logs []*evmtypes.Log
+	var err error
+	if retry {
+		logs, err = capcommon.WithPollingRetry(ctx, thr.lggr, thr.queryLogs)
+	} else {
+		logs, err = thr.queryLogs(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", failedToRetrieveTxHashErrorMessage, err)
 	}
+	return thr.parseLogs(logs)
+}
 
+// queryLogs makes a single ReportProcessed lookup. Finding no logs is reported as an error, since
+// the log may not have been indexed yet.
+func (thr *TxHashRetriever) queryLogs(ctx context.Context) ([]*evmtypes.Log, error) {
+	logs, err := thr.keystoneForwarderClient.GetReportProcessedEvents(ctx, thr.transmissionID.Receiver, thr.transmissionID.WorkflowExecutionID, thr.transmissionID.ReportID)
+	if err != nil {
+		return nil, err
+	}
+	if len(logs) == 0 {
+		return nil, errors.New("no logs found yet, retrying")
+	}
+	return logs, nil
+}
+
+func (thr *TxHashRetriever) parseLogs(logs []*evmtypes.Log) (logDetailsList, error) {
 	if len(logs) == 0 {
 		return nil, fmt.Errorf("no logs found for transmission: %s", thr.transmissionID.String())
 	}
@@ -692,7 +883,7 @@ func (thr *TxHashRetriever) fetchAndParseLogs(ctx context.Context) (logDetailsLi
 // If multiple logs exist, it searches for one with IsSuccess=true.
 // Returns an error if no successful transmission is found or if any log data is malformed.
 func (thr *TxHashRetriever) GetSuccessfulTransmissionHash(ctx context.Context) (*evmtypes.Hash, error) {
-	details, err := thr.fetchAndParseLogs(ctx)
+	details, err := thr.fetchAndParseLogs(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -711,24 +902,21 @@ func (thr *TxHashRetriever) GetSuccessfulTransmissionHash(ctx context.Context) (
 // GetFailedTransmissionHash finds and returns the hash of the earliest failed transmission.
 // Returns the oldest log (by block number) for consensus consistency across nodes.
 // Returns an error if any log has IsSuccess=true (unexpected success) or if any log data is malformed.
-func (thr *TxHashRetriever) GetFailedTransmissionHash(ctx context.Context) (*evmtypes.Hash, error) {
-	details, count, err := thr.GetFailedTransmissionHashWithCount(ctx)
-	if err != nil {
-		return nil, err
-	}
-	_ = count // Count is available but not needed for this method
-	return details, nil
-}
-
-// GetFailedTransmissionHashWithCount finds and returns the hash of the earliest failed transmission along with the total count.
-// Returns the oldest log (by block number) for consensus consistency across nodes.
-// Returns an error if any log has IsSuccess=true (unexpected success) or if any log data is malformed.
-func (thr *TxHashRetriever) GetFailedTransmissionHashWithCount(ctx context.Context) (*evmtypes.Hash, int, error) {
-	details, err := thr.fetchAndParseLogs(ctx)
+func (thr *TxHashRetriever) GetFailedTransmissionHash(ctx context.Context, retry bool) (*evmtypes.Hash, int, error) {
+	details, err := thr.fetchAndParseLogs(ctx, retry)
 	if err != nil {
 		return nil, 0, err
 	}
+	txHash, count, err := thr.earliestFailed(details)
+	if err != nil {
+		return nil, 0, err
+	}
+	return txHash, count, nil
+}
 
+// earliestFailed returns the hash of the earliest failed transmission in details along with the
+// total count, or ErrUnexpectedSuccessfulTransmission if any of them succeeded.
+func (thr *TxHashRetriever) earliestFailed(details logDetailsList) (*evmtypes.Hash, int, error) {
 	for _, d := range details {
 		if d.IsSuccess {
 			return nil, len(details), fmt.Errorf("%w for: %s, successful tx hash: %s",

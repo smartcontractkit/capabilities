@@ -3,6 +3,10 @@
 // of the repo libs is in; the category and name it is not given are prompted for:
 //
 //	go run ./capability/cmd/newcapability --trigger --category scheduler --name cron
+//
+// The internal category is the one exception: its modules are created at <out-dir>/internalcapabilities/<name>, so
+// they are importable outside this repo, while their protos keep the internal name their namespaces were released
+// under.
 package main
 
 import (

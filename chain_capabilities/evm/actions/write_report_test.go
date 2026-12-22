@@ -22,6 +22,7 @@ import (
 	commoncfg "github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/contexts"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings"
+	"github.com/smartcontractkit/chainlink-common/pkg/settings/cresettings"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	workflowpb "github.com/smartcontractkit/chainlink-protos/cre/go/sdk"
@@ -105,6 +106,152 @@ func expectSuccessfulTransmissionEvent(t *testing.T, mockForwarderClient *mocks.
 	mockForwarderClient.EXPECT().
 		GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		Return([]*evmtypes.Log{{TxHash: txHash, Data: successLogData(), BlockNumber: big.NewInt(100)}}, nil)
+}
+
+// TestAssessFailedTransmission_TxGasCheck covers the retry decision for a failed transmission.
+// It compares the prior tx's actual onchain gas limit against the request's gas limit — both
+// trustless, and identical across honest nodes. A retry delivers more receiver gas iff the
+// prior tx used less gas than the request, since the forwarder overhead is identical between
+// attempts. No forwarder gas accounting is involved.
+func TestAssessFailedTransmission_TxGasCheck(t *testing.T) {
+	t.Parallel()
+
+	newWriteReport := func() *WriteReport {
+		return &WriteReport{
+			ReceiverGasMinimum:   ConfiguredReceiverGasMinimum,
+			forwarderGasOverhead: contracts.ForwarderGasOverhead(0),
+			lggr:                 logger.Sugared(logger.Test(t)),
+			beholderProcessor:    test.NopBeholderProcessor{},
+			messageBuilder:       monitoring.NewMessageBuilder(types.ChainInfo{}, capabilities.CapabilityInfo{}, ""),
+		}
+	}
+	// writeReport + retriever whose prior failed tx carried priorTxGas; tx fetch never fails.
+	newWriteReportWithPriorTxGas := func(t *testing.T, priorTxGas uint64) (*WriteReport, TxHashRetriever) {
+		t.Helper()
+		mockForwarderClient := mocks.NewCREForwarderClient(t)
+		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
+		mockForwarderClient.EXPECT().
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
+		mockEVMService := mocks2.NewEVMService(t)
+		mockEVMService.EXPECT().
+			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
+			Return(&evmtypes.Transaction{Gas: priorTxGas}, nil)
+		wr := newWriteReport()
+		wr.EVMService = mockEVMService
+		return wr, NewTxHashRetriever(mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
+	}
+	// writeReport + retriever whose prior failed tx exists but its gas cannot be fetched.
+	newWriteReportWithUnfetchableTxGas := func(t *testing.T) (*WriteReport, TxHashRetriever) {
+		t.Helper()
+		mockForwarderClient := mocks.NewCREForwarderClient(t)
+		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
+		mockForwarderClient.EXPECT().
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
+		mockEVMService := mocks2.NewEVMService(t)
+		mockEVMService.EXPECT().
+			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
+			Return(nil, errors.New("tx not found"))
+		wr := newWriteReport()
+		wr.EVMService = mockEVMService
+		return wr, NewTxHashRetriever(mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
+	}
+
+	t.Run("prior tx used less gas than requested => retry (attack case)", func(t *testing.T) {
+		t.Parallel()
+
+		requestedGasLimit := uint64(500_000)
+		wr, retriever := newWriteReportWithPriorTxGas(t, 380_000)
+		request := &evm.WriteReportRequest{GasConfig: &evm.GasConfig{GasLimit: requestedGasLimit}}
+		decision, err := wr.assessFailedTransmission(t.Context(), request, contracts.TransmissionInfo{
+			State:    contracts.TransmissionStateFailed,
+			GasLimit: big.NewInt(309_432), // attacker's tx recorded budget
+		}, retriever, monitoring.TelemetryContext{})
+		require.NoError(t, err)
+		require.True(t, decision.retry)
+		require.Equal(t, uint64(380_000), decision.priorTxGas)
+	})
+
+	t.Run("prior tx used exactly the requested gas => no retry (genuine revert)", func(t *testing.T) {
+		t.Parallel()
+
+		requestedGasLimit := uint64(500_000)
+		wr, retriever := newWriteReportWithPriorTxGas(t, requestedGasLimit)
+		request := &evm.WriteReportRequest{GasConfig: &evm.GasConfig{GasLimit: requestedGasLimit}}
+		decision, err := wr.assessFailedTransmission(t.Context(), request, contracts.TransmissionInfo{
+			State:    contracts.TransmissionStateFailed,
+			GasLimit: big.NewInt(int64(requestedGasLimit - 50_000)),
+		}, retriever, monitoring.TelemetryContext{})
+		require.NoError(t, err)
+		require.False(t, decision.retry)
+	})
+
+	t.Run("prior tx used more than requested => no retry (retry would deliver less)", func(t *testing.T) {
+		t.Parallel()
+
+		requestedGasLimit := uint64(500_000)
+		wr, retriever := newWriteReportWithPriorTxGas(t, requestedGasLimit+100_000)
+		request := &evm.WriteReportRequest{GasConfig: &evm.GasConfig{GasLimit: requestedGasLimit}}
+		decision, err := wr.assessFailedTransmission(t.Context(), request, contracts.TransmissionInfo{
+			State:    contracts.TransmissionStateFailed,
+			GasLimit: big.NewInt(int64(requestedGasLimit)),
+		}, retriever, monitoring.TelemetryContext{})
+		require.NoError(t, err)
+		require.False(t, decision.retry)
+	})
+
+	t.Run("tx gas fetch fails => retry", func(t *testing.T) {
+		t.Parallel()
+
+		requestedGasLimit := uint64(500_000)
+		wr, retriever := newWriteReportWithUnfetchableTxGas(t)
+		request := &evm.WriteReportRequest{GasConfig: &evm.GasConfig{GasLimit: requestedGasLimit}}
+		// The recorded budget no longer matters: without the prior tx's gas we retry, which
+		// sends at least as much gas as the failed attempt had.
+		decision, err := wr.assessFailedTransmission(t.Context(), request, contracts.TransmissionInfo{
+			State:    contracts.TransmissionStateFailed,
+			GasLimit: big.NewInt(450_000),
+		}, retriever, monitoring.TelemetryContext{})
+		require.NoError(t, err)
+		require.True(t, decision.retry)
+	})
+
+	t.Run("gas limit check disabled => no retry and no tx fetch", func(t *testing.T) {
+		t.Parallel()
+
+		requestedGasLimit := uint64(500_000)
+		wr := newWriteReport()
+		wr.disableGasLimitCheck = true
+		// The mock EVM service is never set: any GetTransactionByHash call would nil-panic.
+		mockForwarderClient := mocks.NewCREForwarderClient(t)
+		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
+		mockForwarderClient.EXPECT().
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
+		retriever := NewTxHashRetriever(mockForwarderClient, logger.Test(t), newWriteReportTestFixture(t).transmissionID)
+		request := &evm.WriteReportRequest{GasConfig: &evm.GasConfig{GasLimit: requestedGasLimit}}
+		decision, err := wr.assessFailedTransmission(t.Context(), request, contracts.TransmissionInfo{
+			State:    contracts.TransmissionStateFailed,
+			GasLimit: big.NewInt(1),
+		}, retriever, monitoring.TelemetryContext{})
+		require.NoError(t, err)
+		require.False(t, decision.retry)
+		require.Equal(t, priorTxHash, decision.priorTxHash)
+	})
+
+	t.Run("nil recorded gas limit but tx carried requested gas => no retry", func(t *testing.T) {
+		t.Parallel()
+
+		requestedGasLimit := uint64(500_000)
+		wr, retriever := newWriteReportWithPriorTxGas(t, requestedGasLimit)
+		request := &evm.WriteReportRequest{GasConfig: &evm.GasConfig{GasLimit: requestedGasLimit}}
+		decision, err := wr.assessFailedTransmission(t.Context(), request, contracts.TransmissionInfo{
+			State: contracts.TransmissionStateFailed,
+		}, retriever, monitoring.TelemetryContext{})
+		require.NoError(t, err)
+		require.False(t, decision.retry)
+	})
 }
 
 func expectReceiptFetchFailure(t *testing.T, evmServiceMock *mocks2.EVMService, txHash evmtypes.Hash) error {
@@ -460,7 +607,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 		reportMetadata := createTestReportMetadata()
 		encodedReportMetadata, _ := reportMetadata.Encode()
 
-		belowMinimum := ConfiguredReceiverGasMinimum + contracts.ForwarderContractLogicGasCost - 1
+		belowMinimum := ConfiguredReceiverGasMinimum + contracts.ForwarderGasOverhead(0) - 1
 
 		_, err := service.WriteReport(ctx, createTestRequestMetadata(reportMetadata), &evm.WriteReportRequest{
 			Receiver: testutils.NewAddress().Bytes(),
@@ -469,7 +616,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 				ReportContext: []byte{},
 				Sigs:          generateRandomSignatures(),
 			},
-			GasConfig: &evm.GasConfig{GasLimit: uint64(belowMinimum)}, // nolint:gosec // G115: integer overflow conversion
+			GasConfig: &evm.GasConfig{GasLimit: belowMinimum},
 		})
 		require.Error(t, err)
 	})
@@ -740,7 +887,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 		// Make request gas big enough so code uses:
 		//   txGasLimit = requestGasLimit - overhead
 		desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-		writeReportGasLimit := contracts.ForwarderContractLogicGasCost + desiredReceiverGas
+		writeReportGasLimit := contracts.ForwarderGasOverhead(0) + desiredReceiverGas
 		fixture.request.GasConfig = &evm.GasConfig{GasLimit: writeReportGasLimit}
 
 		// We want to hit:
@@ -782,7 +929,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 		// so executeWriteReport uses:
 		//   txGasLimit = requestGasLimit - overhead
 		desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-		writeReportGasLimit := contracts.ForwarderContractLogicGasCost + desiredReceiverGas
+		writeReportGasLimit := contracts.ForwarderGasOverhead(0) + desiredReceiverGas
 		fixture.request.GasConfig = &evm.GasConfig{GasLimit: writeReportGasLimit}
 
 		// Previously attempted and failed, but transmission recorded gasLimit is strictly greater than
@@ -801,6 +948,11 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 
 		txHash := evmtypes.Hash(test.RandomBytes(32))
 		expectFailedTransmissionEvent(t, mockForwarderClient, txHash)
+
+		// Prior tx carried exactly the requested gas limit => genuine revert, no retry.
+		evmServiceMock.EXPECT().
+			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: txHash, IsExternal: false}).
+			Return(&evmtypes.Transaction{Gas: writeReportGasLimit}, nil)
 
 		receipt := evmtypes.Receipt{
 			Status:            uint64(contracts.TransmissionStateSucceeded),
@@ -866,7 +1018,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 				)
 
 				desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-				writeReportGasLimit := contracts.ForwarderContractLogicGasCost + desiredReceiverGas
+				writeReportGasLimit := contracts.ForwarderGasOverhead(0) + desiredReceiverGas
 
 				mockForwarderClient.
 					On("GetTransmissionInfo", mock.Anything, transmissionID).
@@ -882,6 +1034,11 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 				mockForwarderClient.EXPECT().
 					GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 					Return([]*evmtypes.Log{{TxHash: txHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
+
+				// Prior tx carried exactly the requested gas limit => genuine revert, no retry.
+				evmServiceMock.EXPECT().
+					GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: txHash, IsExternal: false}).
+					Return(&evmtypes.Transaction{Gas: writeReportGasLimit}, nil)
 
 				receipt := evmtypes.Receipt{
 					Status:            1,
@@ -932,7 +1089,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 		// Also make request gas large enough that code uses:
 		//   txGasLimit = requestGasLimit - overhead
 		desiredReceiverGasMin := uint64(EnoughReceiverGas * 100)
-		writeReportGasLimit := contracts.ForwarderContractLogicGasCost + desiredReceiverGasMin
+		writeReportGasLimit := contracts.ForwarderGasOverhead(0) + desiredReceiverGasMin
 		fixture.request.GasConfig = &evm.GasConfig{GasLimit: writeReportGasLimit}
 
 		// Previously attempted and failed with too-low transmission gas => should retry.
@@ -946,6 +1103,17 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 				GasLimit:        big.NewInt(NotEnoughReceiverGas),
 			}, nil).
 			Once()
+
+		// The prior failed tx used less gas than requested => retry path. One-shot: the
+		// post-retry success lookup must fall through to the success event expectation below.
+		priorFailedTxHash := evmtypes.Hash(test.RandomBytes(32))
+		mockForwarderClient.EXPECT().
+			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return([]*evmtypes.Log{{TxHash: priorFailedTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil).
+			Times(1)
+		evmServiceMock.EXPECT().
+			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorFailedTxHash, IsExternal: false}).
+			Return(&evmtypes.Transaction{Gas: writeReportGasLimit - 1}, nil)
 
 		txHash := evmtypes.Hash(test.RandomBytes(32))
 		mockForwarderClient.
@@ -1226,7 +1394,7 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 
 		equalWriteReportReply(t, &evm.WriteReportReply{
 			TxStatus:                        evm.TxStatus_TX_STATUS_SUCCESS,
-			TxHash:                          receipt.TxHash[:], // MUST be the log hash
+			TxHash:                          receipt.TxHash[:],
 			ReceiverContractExecutionStatus: evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS.Enum(),
 			TransactionFee:                  pb.NewBigIntFromInt(big.NewInt(txFee)),
 		}, txResult.Response)
@@ -1376,14 +1544,14 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 				receiverAddress := testutils.NewAddress()
 				signedReport, capabilitiesMetadata, transmissionID := createReportAndMetadataForQueuePosition(
 					t,
-					&service.transmissionScheduler,
+					&scheduler,
 					receiverAddress.Bytes(),
 					queuePosition,
 				)
 
 				// Make request gas large enough so we compute txGasLimit = requestGasLimit - overhead
 				desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-				writeReportGasLimit := contracts.ForwarderContractLogicGasCost + desiredReceiverGas
+				writeReportGasLimit := contracts.ForwarderGasOverhead(0) + desiredReceiverGas
 
 				writeReportRequest := &evm.WriteReportRequest{
 					Receiver: receiverAddress.Bytes(),
@@ -1427,11 +1595,20 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 					Once()
 
 				var receiptTxHash evmtypes.Hash
+				// Earliest failed log is the prior attempt's tx; the tx-gas check fetches it.
+				var priorFailedTxHash evmtypes.Hash
 				if queuePosition == 0 {
 					receiptTxHash = latestTxHash
+					priorFailedTxHash = latestTxHash
+					mockForwarderClient.EXPECT().
+						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+						Return([]*evmtypes.Log{
+							{TxHash: latestTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)},
+						}, nil)
 				} else {
 					originalFailedTxHash := evmtypes.Hash(test.RandomBytes(32))
 					receiptTxHash = originalFailedTxHash
+					priorFailedTxHash = originalFailedTxHash
 					mockForwarderClient.EXPECT().
 						GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 						Return([]*evmtypes.Log{
@@ -1439,6 +1616,11 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 							{TxHash: originalFailedTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)},
 						}, nil)
 				}
+
+				// Prior tx used less gas than requested => retry path.
+				evmServiceMock.EXPECT().
+					GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorFailedTxHash, IsExternal: false}).
+					Return(&evmtypes.Transaction{Gas: writeReportGasLimit - 1}, nil)
 
 				receipt := evmtypes.Receipt{
 					Status:            1,
@@ -1464,10 +1646,6 @@ func TestWriteReport_ExecuteWriteReport(t *testing.T) {
 				require.NotNil(t, txResult.Response.ReceiverContractExecutionStatus)
 				require.Equal(t, evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_REVERTED.Enum(), txResult.Response.ReceiverContractExecutionStatus.Enum())
 				evmtest.ValidateMeteringWriteReport(t, txResult.ResponseMetadata, 1, "0.000000000000002", "2000")
-
-				if queuePosition == 0 {
-					mockForwarderClient.AssertNotCalled(t, "GetReportProcessedEvents", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-				}
 			})
 		}
 	})
@@ -1591,25 +1769,36 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 	})
 
 	t.Run("failed with enough gas early returns without waiting for delta stage", func(t *testing.T) {
-		for _, queuePosition := range []int{1, 2, 3} {
+		// Positions 2+: with a single prior failed attempt the queue-count exit doesn't apply,
+		// so only the prior tx's gas can end polling early.
+		for _, queuePosition := range []int{2, 3} {
 			t.Run("queue position "+strconv.Itoa(queuePosition), func(t *testing.T) {
 				wr, testLogger, mockForwarderClient, request, transmissionID :=
 					setupPollTransmissionInfoForQueuePosition(t, queuePosition)
 				wr.transmissionScheduler.DeltaStage = 5 * time.Second
 
-				desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-				request.GasConfig = &evm.GasConfig{
-					GasLimit: contracts.ForwarderContractLogicGasCost + desiredReceiverGas,
-				}
+				requestedGasLimit := uint64(500_000)
+				request.GasConfig = &evm.GasConfig{GasLimit: requestedGasLimit}
 
 				mockForwarderClient.
 					On("GetTransmissionInfo", mock.Anything, transmissionID).
 					Return(contracts.TransmissionInfo{
-						Success:  false,
-						State:    contracts.TransmissionStateFailed,
-						GasLimit: new(big.Int).SetUint64(desiredReceiverGas + 1),
+						Success: false,
+						State:   contracts.TransmissionStateFailed,
 					}, nil).
 					Once()
+
+				// One prior failed attempt (fewer than queuePosition), sent with the requested gas:
+				// a retry would not deliver more gas, so polling stops without waiting.
+				priorTxHash := evmtypes.Hash(test.RandomBytes(32))
+				mockForwarderClient.EXPECT().
+					GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+					Return([]*evmtypes.Log{{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)}}, nil)
+				mockEVMService := mocks2.NewEVMService(t)
+				mockEVMService.EXPECT().
+					GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
+					Return(&evmtypes.Transaction{Gas: requestedGasLimit}, nil)
+				wr.EVMService = mockEVMService
 
 				start := time.Now()
 				txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
@@ -1617,7 +1806,6 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, contracts.TransmissionStateFailed, info.State)
 				require.Less(t, time.Since(start), 500*time.Millisecond)
-				mockForwarderClient.AssertNotCalled(t, "GetReportProcessedEvents", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 			})
 		}
 	})
@@ -1628,15 +1816,12 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 			setupPollTransmissionInfoForQueuePosition(t, queuePosition)
 		wr.transmissionScheduler.DeltaStage = 200 * time.Millisecond
 
-		desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-		request.GasConfig = &evm.GasConfig{
-			GasLimit: contracts.ForwarderContractLogicGasCost + desiredReceiverGas,
-		}
+		requestedGasLimit := uint64(500_000)
+		request.GasConfig = &evm.GasConfig{GasLimit: requestedGasLimit}
 
 		failedInfo := contracts.TransmissionInfo{
-			Success:  false,
-			State:    contracts.TransmissionStateFailed,
-			GasLimit: big.NewInt(NotEnoughReceiverGas),
+			Success: false,
+			State:   contracts.TransmissionStateFailed,
 		}
 
 		mockForwarderClient.EXPECT().
@@ -1644,12 +1829,21 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 			Return(failedInfo, nil).
 			Maybe()
 
+		// The prior attempt was sent with less gas than requested, so a retry would help and
+		// polling keeps waiting for the delta stage.
+		priorTxHash := evmtypes.Hash(test.RandomBytes(32))
 		mockForwarderClient.EXPECT().
 			GetReportProcessedEvents(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return([]*evmtypes.Log{
-				{TxHash: evmtypes.Hash(test.RandomBytes(32)), Data: failedLogData(), BlockNumber: big.NewInt(100)},
+				{TxHash: priorTxHash, Data: failedLogData(), BlockNumber: big.NewInt(100)},
 			}, nil).
 			Maybe()
+		mockEVMService := mocks2.NewEVMService(t)
+		mockEVMService.EXPECT().
+			GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: priorTxHash, IsExternal: false}).
+			Return(&evmtypes.Transaction{Gas: requestedGasLimit - 100_000}, nil).
+			Maybe()
+		wr.EVMService = mockEVMService
 
 		start := time.Now()
 		txHashRetriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
@@ -1665,17 +1859,15 @@ func TestPollTransmissionInfo_QueuePositionScenarios(t *testing.T) {
 			setupPollTransmissionInfoForQueuePosition(t, queuePosition)
 		wr.transmissionScheduler.DeltaStage = 5 * time.Second
 
-		desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-		request.GasConfig = &evm.GasConfig{
-			GasLimit: contracts.ForwarderContractLogicGasCost + desiredReceiverGas,
-		}
+		request.GasConfig = &evm.GasConfig{GasLimit: 500_000}
 
+		// All prior queue nodes already attempted (2 failed attempts >= queue position), so
+		// polling stops without needing the prior tx's gas.
 		mockForwarderClient.
 			On("GetTransmissionInfo", mock.Anything, transmissionID).
 			Return(contracts.TransmissionInfo{
-				Success:  false,
-				State:    contracts.TransmissionStateFailed,
-				GasLimit: big.NewInt(NotEnoughReceiverGas),
+				Success: false,
+				State:   contracts.TransmissionStateFailed,
 			}, nil).
 			Once()
 
@@ -2017,6 +2209,306 @@ func TestFetchTransactionReceiptAndCreateReplyL1FeeFeatureFlag(t *testing.T) {
 	}
 }
 
+func TestReplyFromReceiptBlockTimestamp(t *testing.T) {
+	t.Parallel()
+
+	activeFrom := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	activeUntil := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	blockNumber := big.NewInt(12345)
+	blockHash := evmtypes.Hash(test.RandomBytes(32))
+	const blockTimestampSeconds = uint64(1_767_225_600)
+
+	testCases := []struct {
+		name               string
+		executionTimestamp time.Time
+		receiverStatus     evm.ReceiverContractExecutionStatus
+		receiptBlockNumber *big.Int
+		// setupHeader registers the HeaderByNumber expectation; nil asserts HeaderByNumber is never called.
+		setupHeader       func(m *mocks2.EVMService)
+		expectedTimestamp *uint64
+		// expectedErr, when set, is a substring of the error replyFromReceipt must return.
+		expectedErr string
+	}{
+		{
+			name:               "inactive flag omits block timestamp without fetching the header",
+			executionTimestamp: activeFrom.Add(-time.Second),
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: blockNumber,
+			expectedTimestamp:  nil,
+		},
+		{
+			name:               "active flag includes block timestamp in microseconds on success",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: blockNumber,
+			setupHeader: func(m *mocks2.EVMService) {
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: blockNumber, Hash: blockHash, Timestamp: blockTimestampSeconds}}, nil).
+					Once()
+			},
+			expectedTimestamp: new(blockTimestampSeconds * 1_000_000),
+		},
+		{
+			name:               "active flag includes block timestamp on revert",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_REVERTED,
+			receiptBlockNumber: blockNumber,
+			setupHeader: func(m *mocks2.EVMService) {
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: blockNumber, Hash: blockHash, Timestamp: blockTimestampSeconds}}, nil).
+					Once()
+			},
+			expectedTimestamp: new(blockTimestampSeconds * 1_000_000),
+		},
+		{
+			name:               "header hash mismatch is retried until the header matches the receipt",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: blockNumber,
+			setupHeader: func(m *mocks2.EVMService) {
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: blockNumber, Hash: evmtypes.Hash(test.RandomBytes(32)), Timestamp: blockTimestampSeconds + 12}}, nil).
+					Once()
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: blockNumber, Hash: blockHash, Timestamp: blockTimestampSeconds}}, nil).
+					Once()
+			},
+			expectedTimestamp: new(blockTimestampSeconds * 1_000_000),
+		},
+		{
+			name:               "persistent header hash mismatch fails the reply",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: blockNumber,
+			setupHeader: func(m *mocks2.EVMService) {
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: blockNumber, Hash: evmtypes.Hash(test.RandomBytes(32)), Timestamp: blockTimestampSeconds}}, nil)
+			},
+			expectedErr: "does not match receipt block hash",
+		},
+		{
+			name:               "header lookup failure fails the reply",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: blockNumber,
+			setupHeader: func(m *mocks2.EVMService) {
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(nil, errors.New("rpc unavailable"))
+			},
+			expectedErr: "rpc unavailable",
+		},
+		{
+			name:               "empty header fails the reply",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: blockNumber,
+			setupHeader: func(m *mocks2.EVMService) {
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{}, nil)
+			},
+			expectedErr: "empty header returned",
+		},
+		{
+			name:               "zero header timestamp fails the reply",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: blockNumber,
+			setupHeader: func(m *mocks2.EVMService) {
+				m.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: blockNumber, Hash: blockHash}}, nil).
+					Once()
+			},
+			expectedErr: "invalid timestamp 0",
+		},
+		{
+			name:               "receipt without block number fails the reply without fetching the header",
+			executionTimestamp: activeFrom,
+			receiverStatus:     evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS,
+			receiptBlockNumber: nil,
+			expectedErr:        "receipt has no valid block number",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			lggr := logger.Test(t)
+			mockEVMService := mocks2.NewEVMService(t)
+			txHash := evmtypes.Hash(test.RandomBytes(32))
+			receipt := evmtypes.Receipt{
+				Status:            1,
+				TxHash:            txHash,
+				GasUsed:           1000,
+				EffectiveGasPrice: big.NewInt(2),
+				BlockHash:         blockHash,
+				BlockNumber:       tc.receiptBlockNumber,
+			}
+
+			mockEVMService.EXPECT().
+				GetTransactionReceipt(mock.Anything, evmtypes.GeTransactionReceiptRequest{Hash: txHash, IsExternal: false}).
+				Return(&receipt, nil)
+			mockEVMService.EXPECT().
+				CalculateTransactionFee(mock.Anything, mock.Anything).
+				Return(&evmtypes.TransactionFee{TransactionFee: big.NewInt(2000)}, nil)
+			if tc.setupHeader != nil {
+				tc.setupHeader(mockEVMService)
+			}
+
+			wr := &WriteReport{
+				EVMService: mockEVMService,
+				lggr:       logger.Sugared(lggr),
+				writeReportBlockTimestampActive: limits.NewRangeLimiter(settings.Range[commoncfg.Timestamp]{
+					Lower: commoncfg.NewTimestamp(activeFrom),
+					Upper: commoncfg.NewTimestamp(activeUntil),
+				}),
+				executionTimestamp: tc.executionTimestamp,
+			}
+
+			// Short timeout so the internal retry loop gives up quickly on the failure cases.
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+
+			reply, err := wr.replyFromReceipt(ctx, txHash, tc.receiverStatus, nil)
+			if tc.expectedErr != "" {
+				require.Nil(t, reply)
+				require.ErrorContains(t, err, fmt.Sprintf("failed to get block timestamp for tx hash 0x%x", txHash[:]))
+				require.ErrorContains(t, err, tc.expectedErr)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, reply)
+			require.Equal(t, txHash[:], reply.TxHash)
+			require.Equal(t, pb.NewBigIntFromInt(big.NewInt(2000)), reply.TransactionFee)
+			require.Equal(t, tc.receiverStatus, reply.GetReceiverContractExecutionStatus())
+			require.Equal(t, tc.expectedTimestamp, reply.BlockTimestamp)
+		})
+	}
+}
+
+func TestReplyFromReceiptBlockTimestamp_NilLimiterOmitsTimestamp(t *testing.T) {
+	t.Parallel()
+
+	mockEVMService := mocks2.NewEVMService(t)
+	txHash := evmtypes.Hash(test.RandomBytes(32))
+	mockEVMService.EXPECT().
+		GetTransactionReceipt(mock.Anything, evmtypes.GeTransactionReceiptRequest{Hash: txHash, IsExternal: false}).
+		Return(&evmtypes.Receipt{Status: 1, TxHash: txHash, GasUsed: 1, EffectiveGasPrice: big.NewInt(1), BlockNumber: big.NewInt(1)}, nil)
+	mockEVMService.EXPECT().
+		CalculateTransactionFee(mock.Anything, mock.Anything).
+		Return(&evmtypes.TransactionFee{TransactionFee: big.NewInt(1)}, nil)
+
+	wr := &WriteReport{
+		EVMService:         mockEVMService,
+		lggr:               logger.Sugared(logger.Test(t)),
+		executionTimestamp: time.Now(),
+	}
+
+	reply, err := wr.buildSuccessReply(t.Context(), txHash)
+	require.NoError(t, err)
+	require.Nil(t, reply.BlockTimestamp)
+}
+
+// TestWriteReportBlockTimestamp_FeatureFlagWiring exercises the full WriteReport flow with the
+// limiter built by initLimiters from the cresettings default, so it covers the wiring from
+// FeatureEVMWriteReportBlockTimestampActivePeriod through to the reply.
+func TestWriteReportBlockTimestamp_FeatureFlagWiring(t *testing.T) {
+	t.Parallel()
+
+	activePeriod := cresettings.Default.PerWorkflow.FeatureEVMWriteReportBlockTimestampActivePeriod.DefaultValue
+	activeFrom := time.Unix(int64(activePeriod.Lower), 0).UTC()
+
+	testCases := []struct {
+		name               string
+		executionTimestamp time.Time
+		expectHeaderFetch  bool
+	}{
+		{
+			name:               "execution timestamp before the default active period",
+			executionTimestamp: activeFrom.Add(-time.Second),
+			expectHeaderFetch:  false,
+		},
+		{
+			name:               "execution timestamp within the default active period",
+			executionTimestamp: activeFrom,
+			expectHeaderFetch:  true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			lggr := logger.Test(t)
+			evmServiceMock := mocks2.NewEVMService(t)
+			mockForwarderClient := mocks.NewCREForwarderClient(t)
+			var peerID p2ptypes.PeerID
+			peerID[0] = 0x01
+			scheduler := ts.NewTransmissionScheduler(peerID, []p2ptypes.PeerID{peerID}, 10*time.Millisecond, 2, lggr)
+			service := createMocksAndCapabilityWithScheduler(t, lggr, evmServiceMock, mockForwarderClient, scheduler)
+
+			mockForwarderClient.On("GetTransmissionInfo", mock.Anything, mock.Anything).Return(contracts.TransmissionInfo{
+				Success: true,
+				State:   contracts.TransmissionStateSucceeded,
+			}, nil).Once()
+			txHash := evmtypes.Hash(test.RandomBytes(32))
+			expectSuccessfulTransmissionEvent(t, mockForwarderClient, txHash)
+
+			blockNumber := big.NewInt(100)
+			blockHash := evmtypes.Hash(test.RandomBytes(32))
+			receipt := evmtypes.Receipt{
+				Status:            1,
+				TxHash:            txHash,
+				GasUsed:           1000,
+				EffectiveGasPrice: big.NewInt(2),
+				BlockHash:         blockHash,
+				BlockNumber:       blockNumber,
+			}
+			evmServiceMock.EXPECT().
+				GetTransactionReceipt(mock.Anything, evmtypes.GeTransactionReceiptRequest{Hash: txHash, IsExternal: false}).
+				Return(&receipt, nil)
+			evmServiceMock.EXPECT().
+				CalculateTransactionFee(mock.Anything, mock.Anything).
+				Return(&evmtypes.TransactionFee{TransactionFee: big.NewInt(2000)}, nil)
+
+			const blockTimestampSeconds = uint64(1_767_225_600)
+			if tc.expectHeaderFetch {
+				evmServiceMock.EXPECT().
+					HeaderByNumber(mock.Anything, evmtypes.HeaderByNumberRequest{Number: blockNumber}).
+					Return(&evmtypes.HeaderByNumberReply{Header: &evmtypes.Header{Number: blockNumber, Hash: blockHash, Timestamp: blockTimestampSeconds}}, nil).
+					Once()
+			}
+
+			fixture := newWriteReportTestFixture(t)
+			md := fixture.metadata
+			md.ExecutionTimestamp = tc.executionTimestamp
+
+			var expectedTimestamp *uint64
+			if tc.expectHeaderFetch {
+				expectedTimestamp = new(blockTimestampSeconds * 1_000_000)
+			}
+
+			txResult, err := service.WriteReport(t.Context(), md, fixture.request)
+			require.NoError(t, err)
+			equalWriteReportReply(t, &evm.WriteReportReply{
+				TxStatus:                        evm.TxStatus_TX_STATUS_SUCCESS,
+				TxHash:                          txHash[:],
+				ReceiverContractExecutionStatus: evm.ReceiverContractExecutionStatus_RECEIVER_CONTRACT_EXECUTION_STATUS_SUCCESS.Enum(),
+				TransactionFee:                  pb.NewBigIntFromInt(big.NewInt(2000)),
+				BlockTimestamp:                  expectedTimestamp,
+			}, txResult.Response)
+		})
+	}
+}
+
 // TestReplyFromReceipt_ReceiptErrorIncludesTxHash verifies the format of the error returned when
 // the receipt fetch fails: the message must embed the tx hash as a single 0x-prefixed 64-char
 // lowercase hex string and must wrap the underlying RPC error. This guards against a regression
@@ -2128,7 +2620,8 @@ func TestWriteReport_RevertReceiptFetchFailsReturnsUserError(t *testing.T) {
 				t.Helper()
 
 				desiredReceiverGas := uint64(EnoughReceiverGas * 100)
-				fixture.request.GasConfig = &evm.GasConfig{GasLimit: contracts.ForwarderContractLogicGasCost + desiredReceiverGas}
+				writeReportGasLimit := contracts.ForwarderGasOverhead(0) + desiredReceiverGas
+				fixture.request.GasConfig = &evm.GasConfig{GasLimit: writeReportGasLimit}
 				mockForwarderClient.
 					On("GetTransmissionInfo", mock.Anything, mock.Anything).
 					Return(contracts.TransmissionInfo{
@@ -2139,6 +2632,10 @@ func TestWriteReport_RevertReceiptFetchFailsReturnsUserError(t *testing.T) {
 					}, nil).
 					Once()
 				expectFailedTransmissionEvent(t, mockForwarderClient, txHash)
+				// Prior tx carried exactly the requested gas limit => genuine revert, no retry.
+				evmServiceMock.EXPECT().
+					GetTransactionByHash(mock.Anything, evmtypes.GetTransactionByHashRequest{Hash: txHash, IsExternal: false}).
+					Return(&evmtypes.Transaction{Gas: writeReportGasLimit}, nil)
 				return expectReceiptFetchFailure(t, evmServiceMock, txHash)
 			},
 			run:            writeReportCall,
@@ -2245,10 +2742,12 @@ func createMocksAndCapability(t *testing.T, lggr logger.Logger) (*mocks2.EVMServ
 		lggr:                     logger.Sugared(lggr),
 		EVMService:               mockEVMService,
 		ReceiverGasMinimum:       ConfiguredReceiverGasMinimum,
+		forwarderGasOverhead:     contracts.ForwarderGasOverhead(0),
 		chainSelector:            1,
 		beholderProcessor:        test.NopBeholderProcessor{},
 		messageBuilder:           monitoring.NewMessageBuilder(types.ChainInfo{}, capabilities.CapabilityInfo{}, ""),
 		transmissionScheduler:    transmissionScheduler,
+		txEvents:                 &recordingTxEventEmitter{},
 	}
 	require.NoError(t, service.initLimiters(limits.Factory{Logger: lggr}))
 	t.Cleanup(func() { assert.NoError(t, service.Close()) })
@@ -2271,6 +2770,7 @@ func createMocksAndCapabilityWithScheduler(
 		lggr:                     logger.Sugared(lggr),
 		EVMService:               evmService,
 		ReceiverGasMinimum:       ConfiguredReceiverGasMinimum,
+		forwarderGasOverhead:     contracts.ForwarderGasOverhead(0),
 		chainSelector:            1,
 		beholderProcessor:        test.NopBeholderProcessor{},
 		messageBuilder:           monitoring.NewMessageBuilder(types.ChainInfo{}, capabilities.CapabilityInfo{}, ""),
@@ -2290,6 +2790,7 @@ func equalWriteReportReply(t *testing.T, expected *evm.WriteReportReply, actual 
 		require.Equal(t, expected.ReceiverContractExecutionStatus.Enum(), actual.ReceiverContractExecutionStatus.Enum())
 	}
 	require.Equal(t, expected.ErrorMessage, actual.ErrorMessage)
+	require.Equal(t, expected.BlockTimestamp, actual.BlockTimestamp)
 }
 
 func generateRandomSignatures() []*workflowpb.AttributedSignature {
@@ -2383,6 +2884,7 @@ func setupPollTransmissionInfoForQueuePosition(
 	wr := &WriteReport{
 		forwarderClient:       mockForwarderClient,
 		ReceiverGasMinimum:    ConfiguredReceiverGasMinimum,
+		forwarderGasOverhead:  contracts.ForwarderGasOverhead(0),
 		lggr:                  logger.Sugared(testLogger),
 		beholderProcessor:     test.NopBeholderProcessor{},
 		messageBuilder:        monitoring.NewMessageBuilder(types.ChainInfo{}, capabilities.CapabilityInfo{}, ""),
@@ -3055,7 +3557,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		result, err := retriever.GetFailedTransmissionHash(ctx)
+		result, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -3085,7 +3587,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		result, err := retriever.GetFailedTransmissionHash(ctx)
+		result, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.NoError(t, err)
 		require.NotNil(t, result)
@@ -3113,7 +3615,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		_, err := retriever.GetFailedTransmissionHash(ctx)
+		_, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.Error(t, err)
 		require.ErrorIs(t, err, ErrUnexpectedSuccessfulTransmission)
@@ -3141,7 +3643,7 @@ func TestTxHashRetriever_GetFailedTransmissionHash(t *testing.T) {
 			Return(logs, nil)
 
 		retriever := NewTxHashRetriever(mockForwarderClient, testLogger, transmissionID)
-		_, err := retriever.GetFailedTransmissionHash(ctx)
+		_, _, err := retriever.GetFailedTransmissionHash(ctx, false)
 
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "malformed log data")

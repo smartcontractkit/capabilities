@@ -6,6 +6,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	caperrors "github.com/smartcontractkit/chainlink-common/pkg/capabilities/errors"
+	"go.opentelemetry.io/otel/attribute"
 
 	evmcap "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm"
 	sdkpb "github.com/smartcontractkit/chainlink-protos/cre/go/sdk"
@@ -14,6 +15,7 @@ import (
 	"github.com/smartcontractkit/capabilities/chain_capabilities/evm/internal/contracts"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
+	capmon "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/monitoring"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	evmtypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/evm"
 
@@ -37,6 +39,18 @@ func NewMessageBuilder(chainInfo types.ChainInfo, capInfo capabilities.Capabilit
 	}
 }
 
+// CapabilityMetricsAttributes returns capability-scoped OTel labels for v2 action metrics.
+func (m *MessageBuilder) CapabilityMetricsAttributes() []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String(capmon.LabelChainFamilyName, capmon.ValOrUnknown(m.ChainInfo.FamilyName)),
+		attribute.String(capmon.LabelChainID, capmon.ValOrUnknown(m.ChainInfo.ChainID)),
+		attribute.String(capmon.LabelNetworkName, capmon.ValOrUnknown(m.ChainInfo.NetworkName)),
+		attribute.String(capmon.LabelNetworkNameFull, capmon.ValOrUnknown(m.ChainInfo.NetworkNameFull)),
+		attribute.String(capmon.LabelCapabilityType, capmon.ValOrUnknown(string(m.CapInfo.CapabilityType))),
+		attribute.String(capmon.LabelCapabilityID, capmon.ValOrUnknown(m.CapInfo.ID)),
+	}
+}
+
 func (m *MessageBuilder) BuildCallContractInitiated(tc TelemetryContext, msg *evmtypes.CallMsg, bn int64) *CallContractInitiated {
 	return &CallContractInitiated{Req: &CallContractRequest{BlockNumber: bn, ContractAddress: common.Bytes2Hex(msg.To[:])}, ExecutionContext: m.BuildExecutionContext(tc)}
 }
@@ -56,15 +70,22 @@ func (m *MessageBuilder) BuildWriteReportInitiated(tc TelemetryContext, req *evm
 }
 
 func convertWriteReportRequest(req *evmcap.WriteReportRequest) *WriteReportRequest {
-	return &WriteReportRequest{
-		Receiver: req.Receiver,
-		Report: &ReportResponse{
+	if req == nil {
+		return nil
+	}
+	report := &ReportResponse{}
+	if req.Report != nil {
+		report = &ReportResponse{
 			ConfigDigest:  req.Report.ConfigDigest,
 			SeqNr:         req.Report.SeqNr,
 			ReportContext: req.Report.ReportContext,
 			RawReport:     req.Report.RawReport,
 			Sigs:          convertAttributedSignature(req.Report.Sigs),
-		},
+		}
+	}
+	return &WriteReportRequest{
+		Receiver: req.Receiver,
+		Report:   report,
 		GasConfig: &GasConfig{
 			GasLimit: req.GasConfig.GetGasLimit(),
 		},
@@ -159,6 +180,21 @@ func (m *MessageBuilder) BuildWriteReportInsufficientGasRetry(
 		TransmissionReceiverGasBudget: transmissionGas,
 		QueuePosition:                 int32(queuePosition), //nolint:gosec // G115: queue size is bounded by DON size
 		ExecutionContext:              m.BuildExecutionContext(tc),
+	}
+}
+
+func (m *MessageBuilder) BuildWriteReportGasMismatch(
+	tc TelemetryContext,
+	req *evmcap.WriteReportRequest,
+	txHash string,
+	expectedTxGasLimit, actualTxGasLimit uint64,
+) Message {
+	return &WriteReportGasMismatch{
+		Req:                convertWriteReportRequest(req),
+		TxHash:             txHash,
+		ExpectedTxGasLimit: expectedTxGasLimit,
+		ActualTxGasLimit:   actualTxGasLimit,
+		ExecutionContext:   m.BuildExecutionContext(tc),
 	}
 }
 

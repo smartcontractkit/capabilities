@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -280,7 +281,7 @@ func requireWorkflowTriggered(t *testing.T, triggerCh <-chan capabilities.Trigge
 	case <-done: // Ensure goroutine completes
 	}
 
-	entry, err := requestCache.get(t.Context(), req.ID)
+	entry, err := requestCache.get(t.Context(), executionID)
 	require.NoError(t, err)
 	require.NotNil(t, entry)
 	require.Equal(t, executionID, entry.ExecutionID)
@@ -293,6 +294,42 @@ func TestHandleGatewayMessage_Success(t *testing.T) {
 	handler, connector, triggerCh, requestCache := setup(t, lggr)
 	req, key := gatewayRequest(t, gateway_common.MethodWorkflowExecute)
 	requireWorkflowTriggered(t, triggerCh, req, connector, handler, key, requestCache)
+}
+
+func TestHandleGatewayMessage_SameRequestIDDifferentWorkflows(t *testing.T) {
+	lggr := logger.Test(t)
+	handler, connector, triggerCh, requestCache := setup(t, lggr)
+	req, key := gatewayRequest(t, gateway_common.MethodWorkflowExecute)
+	requireWorkflowTriggered(t, triggerCh, req, connector, handler, key, requestCache)
+
+	const otherWorkflowID = "0x00000000000000000000000000000000000000000000000000000000000000aa"
+	otherCh := make(chan capabilities.TriggerAndId[*http.Payload], 1)
+	err := handler.RegisterWorkflow(t.Context(), WorkflowRegistrationInput{
+		WorkflowSelector: gateway_common.WorkflowSelector{
+			WorkflowID:    otherWorkflowID,
+			WorkflowOwner: testWorkflowOwner,
+			WorkflowName:  testWorkflowName,
+			WorkflowTag:   "other-tag",
+		},
+		Config: &http.Config{AuthorizedKeys: []*http.AuthorizedKey{{PublicKey: publicKey, Type: http.KeyType_KEY_TYPE_ECDSA_EVM}}},
+	}, otherCh)
+	require.NoError(t, err)
+
+	params := json.RawMessage(fmt.Sprintf(`{"workflow":{"workflowID":%q},"input":{"key":"other"},"key":{"keyType":%q,"publicKey":%q}}`,
+		otherWorkflowID, key.KeyType, key.PublicKey))
+	otherReq := &jsonrpc.Request[json.RawMessage]{Version: "2.0", ID: req.ID, Method: gateway_common.MethodWorkflowExecute, Params: &params}
+	require.NoError(t, handler.HandleGatewayMessage(t.Context(), "gw1", otherReq))
+
+	resp := connector.SendToGatewayArgs.Msg
+	require.Nil(t, resp.Error, "same request ID for a different workflow must not conflict")
+	var triggerResp gateway_common.HTTPTriggerResponse
+	require.NoError(t, json.Unmarshal(*resp.Result, &triggerResp))
+	require.Equal(t, otherWorkflowID, triggerResp.WorkflowID)
+	select {
+	case <-otherCh:
+	default:
+		t.Fatal("other workflow was not triggered")
+	}
 }
 
 // TestHandleGatewayMessage_ByTag tests successful request processing using
@@ -938,16 +975,23 @@ func TestHandleGatewayMessage_TriggerFailureDoesNotCacheThenSameRequestSucceeds(
 	}
 
 	req, key := gatewayRequest(t, gateway_common.MethodWorkflowExecute)
+	executionID, err := workflows.GenerateExecutionIDWithTriggerIndex(strings.TrimPrefix(testWorkflowID, "0x"), req.ID, 0)
+	require.NoError(t, err)
+	executionID = ensureHexPrefix(executionID)
 
-	err := handler.HandleGatewayMessage(t.Context(), "gw1", req)
+	err = handler.HandleGatewayMessage(t.Context(), "gw1", req)
 	require.NoError(t, err)
 	require.True(t, connector.SendToGatewayCalled)
 	respFail := connector.SendToGatewayArgs.Msg
 	require.NotNil(t, respFail.Error)
 	require.Equal(t, jsonrpc.ErrServerOverloaded, respFail.Error.Code)
 	require.Nil(t, respFail.Result)
+	require.NotNil(t, respFail.Error.Data)
+	var errData gateway_common.HTTPTriggerResponse
+	require.NoError(t, json.Unmarshal(*respFail.Error.Data, &errData))
+	require.Equal(t, testWorkflowID, errData.WorkflowID)
 
-	cachedAfterFail, err := requestCache.get(t.Context(), req.ID)
+	cachedAfterFail, err := requestCache.get(t.Context(), executionID)
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	require.Nil(t, cachedAfterFail)
 
@@ -978,12 +1022,9 @@ func TestHandleGatewayMessage_TriggerFailureDoesNotCacheThenSameRequestSucceeds(
 		t.Fatal("timed out waiting for trigger delivery")
 	}
 
-	executionID, err := workflows.GenerateExecutionIDWithTriggerIndex(strings.TrimPrefix(testWorkflowID, "0x"), req.ID, 0)
-	require.NoError(t, err)
-	executionID = ensureHexPrefix(executionID)
 	require.Equal(t, executionID, triggerResp.WorkflowExecutionID)
 
-	entry, err := requestCache.get(t.Context(), req.ID)
+	entry, err := requestCache.get(t.Context(), executionID)
 	require.NoError(t, err)
 	require.NotNil(t, entry)
 	require.Equal(t, executionID, entry.ExecutionID)

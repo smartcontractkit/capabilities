@@ -17,6 +17,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	caperrors "github.com/smartcontractkit/chainlink-common/pkg/capabilities/errors"
+	"github.com/smartcontractkit/chainlink-protos/cre/go/sdk"
 	valuespb "github.com/smartcontractkit/chainlink-protos/cre/go/values/pb"
 )
 
@@ -127,6 +128,66 @@ func TestExecuteAgreeingOnAnError(t *testing.T) {
 	require.ErrorAs(t, err, &capErr, "an error they agree on is returned as it is")
 	var mismatch *MismatchError[capabilities.CapabilityResponse]
 	assert.False(t, errors.As(err, &mismatch))
+}
+
+func TestExecuteEach(t *testing.T) {
+	requests := make([]capabilities.CapabilityRequest, 2)
+	for i, input := range []string{"a", "b"} {
+		payload, err := anypb.New(valuespb.NewStringValue(input))
+		require.NoError(t, err)
+		requests[i] = capabilities.CapabilityRequest{Payload: payload}
+	}
+
+	// Different inputs, but the instances answer with their input echoed: the answers differ, and differing
+	// answers are a mismatch whatever the inputs were.
+	_, err := ExecuteEach(t.Context(), []fake{{reply: "-x"}, {reply: "-x"}}, requests)
+	var mismatch *MismatchError[capabilities.CapabilityResponse]
+	require.ErrorAs(t, err, &mismatch)
+	require.Len(t, mismatch.Results, 2)
+	for i, want := range []string{"a-x", "b-x"} {
+		got := &valuespb.Value{}
+		require.NoError(t, mismatch.Results[i].Value.Payload.UnmarshalTo(got))
+		assert.Equal(t, want, got.GetStringValue(), "each instance got its own request")
+	}
+
+	// Instances that ignore their input answer the same, and agree.
+	got, err := TypedExecute[*valuespb.Value](t.Context(), []fake{{reply: "same"}, {reply: "same"}}, "Do", metadata, in)
+	require.NoError(t, err)
+	assert.Equal(t, "in-same", got.Response.GetStringValue())
+
+	_, err = ExecuteEach(t.Context(), []fake{{}}, requests)
+	require.ErrorContains(t, err, "2 requests for 1 instances")
+}
+
+func TestRegisterTriggerEach(t *testing.T) {
+	requests := repeat(2, capabilities.TriggerRegistrationRequest{TriggerID: "t", Method: "Trigger"})
+	payload, err := anypb.New(valuespb.NewStringValue("different"))
+	require.NoError(t, err)
+	requests[1].Payload = payload
+
+	ch, err := RegisterTriggerEach(t.Context(), []fake{{events: []string{"1", "2"}}, {events: []string{"2", "1"}}}, requests)
+	require.NoError(t, err)
+	for range 2 {
+		e := <-ch
+		assert.Nil(t, e.Mismatch, "events are still matched by ID across differently-registered instances")
+	}
+	_, open := <-ch
+	assert.False(t, open)
+
+	_, err = RegisterTriggerEach(t.Context(), []fake{{}}, requests)
+	require.ErrorContains(t, err, "2 requests for 1 instances")
+}
+
+func TestRegisterTriggerEachRollsBack(t *testing.T) {
+	registered, failed := &atomic.Bool{}, &atomic.Bool{}
+	_, err := RegisterTriggerEach(t.Context(),
+		[]registrationFake{{unregistered: registered}, {err: errors.New("no"), unregistered: failed}},
+		repeat(2, capabilities.TriggerRegistrationRequest{}))
+
+	var mismatch *MismatchError[<-chan capabilities.TriggerResponse]
+	require.ErrorAs(t, err, &mismatch)
+	assert.True(t, registered.Load(), "the instance that registered is unregistered again")
+	assert.False(t, failed.Load(), "the one that failed had nothing to undo")
 }
 
 func TestRegisterTrigger(t *testing.T) {
@@ -357,6 +418,54 @@ func TestSamePayloadComparesMessagesNotBytes(t *testing.T) {
 
 	assert.True(t, samePayload(xy, yx))
 	assert.False(t, samePayload(xy, &anypb.Any{TypeUrl: xy.TypeUrl, Value: a}))
+}
+
+func TestSamePayloadIgnoresReportSignatures(t *testing.T) {
+	report := func(signers ...uint32) *anypb.Any {
+		sigs := make([]*sdk.AttributedSignature, len(signers))
+		for i, signer := range signers {
+			sig := []byte{byte(signer)} //nolint:gosec // G115: signer fit in a byte
+			sigs[i] = &sdk.AttributedSignature{SignerId: signer, Signature: sig}
+		}
+
+		payload, err := anypb.New(&sdk.ReportResponse{
+			ConfigDigest: []byte{1}, SeqNr: 2, ReportContext: []byte{3}, RawReport: []byte{4}, Sigs: sigs,
+		})
+		require.NoError(t, err)
+		return payload
+	}
+
+	assert.True(t, samePayload(report(1), report(1, 2)), "the signatures need not match")
+	assert.True(t, samePayload(report(), report()), "nor need there be any")
+
+	other, err := anypb.New(&sdk.ReportResponse{
+		ConfigDigest: []byte{1}, SeqNr: 2, ReportContext: []byte{3}, RawReport: []byte{5},
+	})
+	require.NoError(t, err)
+	assert.False(t, samePayload(report(1), other), "the body must match")
+}
+
+// reportFake answers with a report signed by its signers.
+type reportFake struct {
+	capabilities.Executable
+	signers []uint32
+}
+
+func (f reportFake) Execute(context.Context, capabilities.CapabilityRequest) (capabilities.CapabilityResponse, error) {
+	sigs := make([]*sdk.AttributedSignature, len(f.signers))
+	for i, signer := range f.signers {
+		sigs[i] = &sdk.AttributedSignature{SignerId: signer}
+	}
+
+	payload, err := anypb.New(&sdk.ReportResponse{RawReport: []byte{1}, Sigs: sigs})
+	return capabilities.CapabilityResponse{Payload: payload}, err
+}
+
+func TestExecuteEachIgnoresReportSignatures(t *testing.T) {
+	cs := []capabilities.Executable{reportFake{signers: []uint32{1}}, reportFake{signers: []uint32{1, 2}}}
+
+	_, err := ExecuteEach(t.Context(), cs, []capabilities.CapabilityRequest{{}, {}})
+	require.NoError(t, err, "reports that differ only in their signatures agree, as generated clients need")
 }
 
 // mapEntry is the encoding of a values Map holding only key, so entries can be concatenated in any order.

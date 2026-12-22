@@ -22,6 +22,14 @@ import (
 const (
 	repoModule = "github.com/smartcontractkit/capabilities"
 	libsModule = repoModule + "/libs"
+
+	// internalCategory is the category of capabilities that are only for this org's chains, which keep the internal
+	// name their proto packages were released under.
+	internalCategory = "internal"
+	// internalDir is the directory internalCategory capabilities are scaffolded into. Go reserves internal/ for
+	// what only this repo can import, so they can't be scaffolded there: their modules must be importable by the
+	// other repos that run them.
+	internalDir = "internalcapabilities"
 )
 
 // templates are at the paths scaffolding writes them to, with .tmpl added.
@@ -59,7 +67,7 @@ func (s *scaffold) run(ctx context.Context) error {
 		s.OutDir = filepath.Dir(libsDir)
 	}
 
-	dir, err := s.prepare(filepath.Join(s.OutDir, s.Category, s.Name))
+	dir, err := s.prepare(filepath.Join(s.OutDir, s.categoryDir(), s.Name))
 	if err != nil {
 		return err
 	}
@@ -72,6 +80,10 @@ func (s *scaffold) run(ctx context.Context) error {
 }
 
 func (s *scaffold) validate() error {
+	if s.Category == internalDir {
+		return fmt.Errorf("%q is the directory %q capabilities are scaffolded into: scaffold them with the category %q instead, so their protos keep the internal name", internalDir, internalCategory, internalCategory)
+	}
+
 	for _, v := range []string{s.Category, s.Name} {
 		if !identifier.MatchString(v) {
 			// It is part of the module path, the proto package and the capability ID: no case to clash on
@@ -81,6 +93,17 @@ func (s *scaffold) validate() error {
 	}
 
 	return nil
+}
+
+// categoryDir is the directory the capability's category is scaffolded into. Only the internal category is special:
+// it is scaffolded into internalDir, so its module is importable outside this repo, while the templates keep the
+// internal name, which its protos' released namespaces already use.
+func (s *scaffold) categoryDir() string {
+	if s.Category == internalCategory {
+		return internalDir
+	}
+
+	return s.Category
 }
 
 // prepare makes dir, cleaning what an earlier scaffold wrote there if --force allows it, and returns it resolved, so

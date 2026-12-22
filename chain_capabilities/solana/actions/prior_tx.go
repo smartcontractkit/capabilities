@@ -1,7 +1,6 @@
 package actions
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 
@@ -10,7 +9,15 @@ import (
 	soltypes "github.com/smartcontractkit/chainlink-common/pkg/types/chains/solana"
 )
 
-func verifyPriorTxMatchesExpected(msg soltypes.Message, loaded soltypes.LoadedAddresses, expected *solana.GenericInstruction) error {
+// firstVersionWithInlineConfig is the first transaction version whose compute unit limit lives in an
+// inline transaction config; ComputeBudget instructions are no-ops there, so they must not be trusted.
+const firstVersionWithInlineConfig soltypes.TransactionVersion = 1
+
+// verifyPriorTxMatchesExpected checks that a prior tx is an attempt at the expected report. A v1 tx
+// must hold exactly the report instruction. Legacy/v0 txs (sent by nodes not yet on v1) may
+// additionally carry ComputeBudget instructions, which cannot fail a tx after the forwarder has
+// logged ReportInProgress other than through the compute limit that the caller reads.
+func verifyPriorTxMatchesExpected(version soltypes.TransactionVersion, msg soltypes.Message, loaded soltypes.LoadedAddresses, expected *solana.GenericInstruction) error {
 	keys := make([]solana.PublicKey, 0, len(msg.AccountKeys)+len(loaded.Writable)+len(loaded.ReadOnly))
 	for _, k := range msg.AccountKeys {
 		keys = append(keys, solana.PublicKey(k))
@@ -29,10 +36,13 @@ func verifyPriorTxMatchesExpected(msg soltypes.Message, loaded soltypes.LoadedAd
 			return fmt.Errorf("instruction program id index %d out of range", ix.ProgramIDIndex)
 		}
 		if keys[ix.ProgramIDIndex].Equals(solana.ComputeBudget) {
+			if version >= firstVersionWithInlineConfig {
+				return fmt.Errorf("v%d transaction contains a ComputeBudget instruction at index %d; the compute budget is an inline config there", version, i)
+			}
 			continue
 		}
 		if actual != nil {
-			return errors.New("transaction has more than one non-ComputeBudget instruction")
+			return fmt.Errorf("transaction has more than one instruction besides the report (%d total)", len(msg.Instructions))
 		}
 		actual = ix
 	}
@@ -41,14 +51,6 @@ func verifyPriorTxMatchesExpected(msg soltypes.Message, loaded soltypes.LoadedAd
 	}
 	if !keys[actual.ProgramIDIndex].Equals(expected.ProgramID()) {
 		return fmt.Errorf("instruction program %s is not the forwarder", keys[actual.ProgramIDIndex])
-	}
-
-	expectedData, err := expected.Data()
-	if err != nil {
-		return fmt.Errorf("failed to encode expected instruction data: %w", err)
-	}
-	if !bytes.Equal(actual.Data, expectedData) {
-		return errors.New("instruction data differs from the expected report payload")
 	}
 
 	expectedAccounts := expected.Accounts()

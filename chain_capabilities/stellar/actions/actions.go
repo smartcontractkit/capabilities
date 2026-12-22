@@ -27,6 +27,7 @@ import (
 	capcommon "github.com/smartcontractkit/capabilities/chain_capabilities/common"
 	commonmon "github.com/smartcontractkit/capabilities/chain_capabilities/common/monitoring"
 	ts "github.com/smartcontractkit/capabilities/chain_capabilities/common/transmission_schedule"
+	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 	"github.com/smartcontractkit/capabilities/libs/chainconsensus"
 	ctypes "github.com/smartcontractkit/capabilities/libs/chainconsensus/types"
 
@@ -46,6 +47,16 @@ type Stellar struct {
 	reportSizeLimit       limits.BoundLimiter[commoncfg.Size]
 	maxResourceFeeLimit   limits.BoundLimiter[uint64]
 	transmissionScheduler ts.TransmissionScheduler
+	txEvents              txevents.Emitter
+}
+
+// WithTxEvents sets the emitter for ChainTransactionObserved events. A nil or NopEmitter
+// disables emission.
+func (s *Stellar) WithTxEvents(emitter txevents.Emitter) {
+	if emitter == nil {
+		emitter = txevents.NopEmitter{}
+	}
+	s.txEvents = emitter
 }
 
 func NewStellar(
@@ -158,9 +169,6 @@ func (s *Stellar) ReadContract(
 		"sourceAccount", request.SourceAccount,
 		"argsCount", len(request.Args),
 	)
-	lggr.Debug("Received ReadContract request")
-
-	monitoring.EmitInitiated(ctx, s.lggr, s.beholderProcessor, s.messageBuilder.BuildReadContractInitiated(tc, request))
 
 	cReq := ctypes.NewVolatileRequest(
 		metadata.WorkflowExecutionID,
@@ -183,15 +191,9 @@ func (s *Stellar) ReadContract(
 
 	responseAndMetadata, err := chainconsensus.ReadHashableRequestReport[*stellarcap.ReadContractResponse](ctx, s.handler, cReq)
 	if err != nil {
-		capErr := capcommon.GetError(err, isUserError(fmt.Errorf("failed to ReadContract: %w", err)))
-		monitoring.LogAndEmitError(ctx, s.lggr, s.beholderProcessor,
-			s.messageBuilder.BuildReadContractError(tc, request, "Failed to ReadContract", capErr))
-		return nil, capErr
+		return nil, capcommon.GetError(err, isUserError(fmt.Errorf("failed to ReadContract: %w", err)))
 	}
 
-	resp := responseAndMetadata.Response
-	monitoring.LogAndEmitSuccess(ctx, "Successfully handled ReadContract", s.lggr, s.beholderProcessor,
-		s.messageBuilder.BuildReadContractSuccess(tc, request, uint64(len(resp.GetResult())), resp.GetLedgerSequence()))
 	return responseAndMetadata, nil
 }
 

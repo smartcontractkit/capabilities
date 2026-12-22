@@ -29,6 +29,7 @@ import (
 	capcommon "github.com/smartcontractkit/capabilities/chain_capabilities/common"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/common/gasmeter"
 	ts "github.com/smartcontractkit/capabilities/chain_capabilities/common/transmission_schedule"
+	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/solana/actions"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/solana/config"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/solana/monitoring"
@@ -191,7 +192,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 
 	messageBuilder := monitoring.NewMessageBuilder(chainInfo, c.CapabilityInfo, cfg.Transmitter.String())
 
-	client := beholder.GetClient().ForName("solana_capability")
+	client := beholder.GetClient().ForName("solana_capability") //nolint:staticcheck // SA1019: migrate off beholder globals
 	metrics, err := monitoring.NewMetrics()
 	if err != nil {
 		return fmt.Errorf("failed to create metrics: %w", err)
@@ -219,7 +220,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	}
 	c.lggr.Debugw("Initialised transmission scheduler", "deltaStage", cfg.DeltaStage)
 
-	var toStart []interface{ Start(context.Context) error }
+	var toStart []services.StartClose
 	if cfg.ReadsEnabled {
 		consensusMetrics, err := consMetrics.NewConsensusMetrics(chainInfo)
 		if err != nil {
@@ -244,7 +245,7 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		if err != nil {
 			return fmt.Errorf("error when creating oracle: %w", err)
 		}
-		toStart = append(toStart, c.requestPoller, c.consensusHandler, c.oracle)
+		toStart = append(toStart, c.requestPoller, c.consensusHandler, capcommon.OracleService{Oracle: c.oracle})
 	} else {
 		c.lggr.Warn("Initialising solana oracle required for chain reads is disabled")
 	}
@@ -253,6 +254,11 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	if err != nil {
 		return err
 	}
+	txEmitter, err := txevents.NewEmitter(c.lggr, cfg.TxEvents)
+	if err != nil {
+		return err
+	}
+	c.WithTxEvents(txEmitter)
 	c.gasMeter = gasmeter.New(c.lggr, c.meteringCfg, c.chainSelector, dependencies.CapabilityDonID)
 	c.WithGasMeter(c.gasMeter)
 	if c.gasMeter != nil {
@@ -275,10 +281,8 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 	}
 
 	toStart = append(toStart, c.triggerService)
-	for _, service := range toStart {
-		if err := service.Start(ctx); err != nil {
-			return err
-		}
+	if err := capcommon.StartServices(ctx, toStart...); err != nil {
+		return err
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)
