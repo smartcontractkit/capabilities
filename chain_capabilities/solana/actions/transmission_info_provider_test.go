@@ -189,7 +189,7 @@ func TestNewOnChainTransmissionInfoProvider(t *testing.T) {
 	})
 }
 
-func executionStateRequestMatcher(pda solana.PublicKey) interface{} {
+func executionStateRequestMatcher(pda solana.PublicKey) any {
 	return mock.MatchedBy(func(r soltypes.GetAccountInfoRequest) bool {
 		return r.Account == soltypes.PublicKey(pda) && r.Opts != nil && r.Opts.Commitment == soltypes.CommitmentConfirmed
 	})
