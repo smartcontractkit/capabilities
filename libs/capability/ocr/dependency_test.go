@@ -60,7 +60,7 @@ func TestNodeSigning(t *testing.T) {
 	identityFor := func(cc ocrtypes.ContractConfig) (identity, error) {
 		reg := &fakeRegistry{configs: map[string]ocrtypes.ContractConfig{capabilitiespb.OCR3ConfigDefaultKey: cc}}
 		return nodeIdentity(t.Context(), keystoreocr.NewLocalClient(keystoreocr.StaticKeystore{evm, solana, otherEVM}),
-			&registryConfig{registry: reg, capabilityID: "test@1.0.0", donID: 3})
+			&registryConfig{registry: reg, capabilityID: "test@1.0.0", donID: 3, key: capabilitiespb.OCR3ConfigDefaultKey})
 	}
 
 	unknown := newKeyBundle(t, "evm")

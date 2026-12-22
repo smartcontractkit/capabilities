@@ -11,6 +11,7 @@ import (
 	"github.com/samber/do/v2"
 
 	"github.com/smartcontractkit/libocr/offchainreporting2plus/confighelper"
+	"github.com/smartcontractkit/libocr/offchainreporting2plus/ocr3_1confighelper"
 	"github.com/smartcontractkit/libocr/offchainreporting2plus/ocr3confighelper"
 	ocrtypes "github.com/smartcontractkit/libocr/offchainreporting2plus/types"
 
@@ -47,6 +48,15 @@ func newEmbeddedNetwork(i do.Injector) (Network, error) {
 	}
 
 	if err = configs.AddOCR3Config(capabilitiespb.OCR3ConfigDefaultKey, config); err != nil {
+		return Network{}, err
+	}
+
+	config3_1, err := embeddedConfig3_1(info.Total)
+	if err != nil {
+		return Network{}, err
+	}
+
+	if err = configs.AddOCR3Config(ocr3_1ConfigKey, config3_1); err != nil {
 		return Network{}, err
 	}
 
@@ -90,48 +100,38 @@ var embeddedPublicConfig = ocr3confighelper.PublicConfig{
 	MaxDurationShouldTransmitAcceptedReport: 300 * time.Millisecond,
 }
 
-// embeddedConfig is the config of a DON of the first oracles instances, the same for every instance.
+// embeddedPublicConfig3_1 is embeddedPublicConfig for OCR 3.1 oracles. It must pass the checks libocr runs for
+// production, because the oracles run them on every config.
+var embeddedPublicConfig3_1 = ocr3_1confighelper.PublicConfig{
+	DeltaProgress:                           5 * time.Second,
+	DeltaResend:                             new(2 * time.Second),
+	DeltaInitial:                            new(500 * time.Millisecond),
+	DeltaRound:                              10 * time.Millisecond,
+	DeltaGrace:                              500 * time.Millisecond,
+	DeltaStage:                              5 * time.Second,
+	RMax:                                    20,
+	MaxDurationInitialization:               5 * time.Second,
+	WarnDurationQuery:                       300 * time.Millisecond,
+	WarnDurationObservation:                 300 * time.Millisecond,
+	WarnDurationValidateObservation:         300 * time.Millisecond,
+	WarnDurationObservationQuorum:           300 * time.Millisecond,
+	WarnDurationStateTransition:             300 * time.Millisecond,
+	WarnDurationCommitted:                   300 * time.Millisecond,
+	MaxDurationShouldAcceptAttestedReport:   300 * time.Millisecond,
+	MaxDurationShouldTransmitAcceptedReport: 300 * time.Millisecond,
+}
+
+// embeddedConfig is the OCR3 config of a DON of the first oracles instances, the same for every instance.
 func embeddedConfig(oracles int) (ocrtypes.ContractConfig, error) {
-	identities := make([]confighelper.OracleIdentityExtra, oracles)
-	for i := range identities {
-		peerID, err := capability.EmbeddedPeerID(i)
-		if err != nil {
-			return ocrtypes.ContractConfig{}, err
-		}
-
-		bundles, err := keystoreocr.EmbeddedKeyBundles(i)
-		if err != nil {
-			return ocrtypes.ContractConfig{}, err
-		}
-
-		keys := ocr2key.MultichainPublicKey{}
-		var bundle keystoreocr.KeyBundle
-		for _, b := range bundles {
-			keys[b.ChainType()] = b.PublicKey()
-			// The node's own oracles sign offchain with their evm bundle.
-			if b.ChainType() == string(corekeys.EVM) {
-				bundle = b
-			}
-		}
-
-		signer, err := keys.MarshalBinary()
-		if err != nil {
-			return ocrtypes.ContractConfig{}, fmt.Errorf("failed to encode the onchain public keys of instance %d: %w", i, err)
-		}
-
-		identities[i] = confighelper.OracleIdentityExtra{
-			OffchainPublicKey:         bundle.OffchainPublicKey(),
-			OnchainPublicKey:          signer,
-			PeerID:                    peerID.String(),
-			TransmitAccount:           embeddedTransmitAccount(bundle.PublicKey()),
-			ConfigEncryptionPublicKey: bundle.ConfigEncryptionPublicKey(),
-		}
+	identities, err := embeddedIdentities(oracles)
+	if err != nil {
+		return ocrtypes.ContractConfig{}, err
 	}
 
 	pub := embeddedPublicConfig
-	sharedSecret := seed("shared-secret", 0)
+	ephemeral, sharedSecret := embeddedConfigSecrets()
 	signers, transmitters, f, onchainConfig, offchainConfigVersion, offchainConfig, err := ocr3confighelper.ContractSetConfigArgsDeterministic(
-		sha256.Sum256([]byte(seedPrefix+"ephemeral")), [16]byte(sharedSecret[:16]),
+		ephemeral, sharedSecret,
 		pub.DeltaProgress,
 		pub.DeltaResend,
 		pub.DeltaInitial,
@@ -155,6 +155,100 @@ func embeddedConfig(oracles int) (ocrtypes.ContractConfig, error) {
 		return ocrtypes.ContractConfig{}, fmt.Errorf("failed to build the embedded OCR config: %w", err)
 	}
 
+	return embeddedContractConfig(signers, transmitters, f, onchainConfig, offchainConfigVersion, offchainConfig), nil
+}
+
+// embeddedConfig3_1 is the OCR 3.1 config of a DON of the first oracles instances, the same for every instance.
+func embeddedConfig3_1(oracles int) (ocrtypes.ContractConfig, error) {
+	identities, err := embeddedIdentities(oracles)
+	if err != nil {
+		return ocrtypes.ContractConfig{}, err
+	}
+
+	pub := embeddedPublicConfig3_1
+	ephemeral, sharedSecret := embeddedConfigSecrets()
+	signers, transmitters, f, onchainConfig, offchainConfigVersion, offchainConfig, err := ocr3_1confighelper.ContractSetConfigArgsDeterministic(
+		ocr3_1confighelper.CheckPublicConfigLevelDefault,
+		ephemeral, sharedSecret,
+		identities,
+		(oracles-1)/3,
+		pub.DeltaProgress,
+		pub.DeltaRound,
+		pub.DeltaGrace,
+		pub.RMax,
+		pub.DeltaStage,
+		[]int{oracles},
+		nil,
+		nil,
+		pub.MaxDurationInitialization,
+		pub.WarnDurationQuery,
+		pub.WarnDurationObservation,
+		pub.WarnDurationValidateObservation,
+		pub.WarnDurationObservationQuorum,
+		pub.WarnDurationStateTransition,
+		pub.WarnDurationCommitted,
+		pub.MaxDurationShouldAcceptAttestedReport,
+		pub.MaxDurationShouldTransmitAcceptedReport,
+		ocr3_1confighelper.ContractSetConfigArgsOptionalConfig{
+			DeltaResend:  pub.DeltaResend,
+			DeltaInitial: pub.DeltaInitial,
+		},
+	)
+	if err != nil {
+		return ocrtypes.ContractConfig{}, fmt.Errorf("failed to build the embedded OCR 3.1 config: %w", err)
+	}
+
+	return embeddedContractConfig(signers, transmitters, f, onchainConfig, offchainConfigVersion, offchainConfig), nil
+}
+
+// embeddedIdentities are the first oracles instances as oracles of a config.
+func embeddedIdentities(oracles int) ([]confighelper.OracleIdentityExtra, error) {
+	identities := make([]confighelper.OracleIdentityExtra, oracles)
+	for i := range identities {
+		peerID, err := capability.EmbeddedPeerID(i)
+		if err != nil {
+			return nil, err
+		}
+
+		bundles, err := keystoreocr.EmbeddedKeyBundles(i)
+		if err != nil {
+			return nil, err
+		}
+
+		keys := ocr2key.MultichainPublicKey{}
+		var bundle keystoreocr.KeyBundle
+		for _, b := range bundles {
+			keys[b.ChainType()] = b.PublicKey()
+			// The node's own oracles sign offchain with their evm bundle.
+			if b.ChainType() == string(corekeys.EVM) {
+				bundle = b
+			}
+		}
+
+		signer, err := keys.MarshalBinary()
+		if err != nil {
+			return nil, fmt.Errorf("failed to encode the onchain public keys of instance %d: %w", i, err)
+		}
+
+		identities[i] = confighelper.OracleIdentityExtra{
+			OffchainPublicKey:         bundle.OffchainPublicKey(),
+			OnchainPublicKey:          signer,
+			PeerID:                    peerID.String(),
+			TransmitAccount:           embeddedTransmitAccount(bundle.PublicKey()),
+			ConfigEncryptionPublicKey: bundle.ConfigEncryptionPublicKey(),
+		}
+	}
+
+	return identities, nil
+}
+
+func embeddedConfigSecrets() (ephemeral [32]byte, sharedSecret [16]byte) {
+	secret := seed("shared-secret", 0)
+	return sha256.Sum256([]byte(seedPrefix + "ephemeral")), [16]byte(secret[:16])
+}
+
+func embeddedContractConfig(signers []ocrtypes.OnchainPublicKey, transmitters []ocrtypes.Account, f uint8,
+	onchainConfig []byte, offchainConfigVersion uint64, offchainConfig []byte) ocrtypes.ContractConfig {
 	config := ocrtypes.ContractConfig{
 		ConfigCount:           1,
 		Signers:               signers,
@@ -165,7 +259,7 @@ func embeddedConfig(oracles int) (ocrtypes.ContractConfig, error) {
 		OffchainConfig:        offchainConfig,
 	}
 	config.ConfigDigest = embeddedDigest(config)
-	return config, nil
+	return config
 }
 
 // embeddedDigest only has to be the same for every instance of the run, which share a process.

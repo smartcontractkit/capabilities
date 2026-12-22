@@ -25,7 +25,7 @@ func TestRegistryConfig(t *testing.T) {
 	}
 
 	reg := &fakeRegistry{configs: map[string]ocrtypes.ContractConfig{capabilitiespb.OCR3ConfigDefaultKey: cc}}
-	c := &registryConfig{registry: reg, capabilityID: "test@1.0.0", donID: 3}
+	c := &registryConfig{registry: reg, capabilityID: "test@1.0.0", donID: 3, key: capabilitiespb.OCR3ConfigDefaultKey}
 
 	count, digest, err := c.LatestConfigDetails(t.Context())
 	require.NoError(t, err)

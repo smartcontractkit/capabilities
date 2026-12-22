@@ -7,7 +7,6 @@ import (
 
 	ocrtypes "github.com/smartcontractkit/libocr/offchainreporting2plus/types"
 
-	capabilitiespb "github.com/smartcontractkit/chainlink-common/pkg/capabilities/pb"
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities/registry"
 )
 
@@ -16,12 +15,18 @@ var (
 	_ ocrtypes.OffchainConfigDigester = (*registryConfig)(nil)
 )
 
+// ocr3_1ConfigKey is the key of the OCR 3.1 config in a capability's OCR configs. It must differ from
+// capabilitiespb.OCR3ConfigDefaultKey, because an OCR 3.1 config is encoded differently from an OCR3 config.
+const ocr3_1ConfigKey = "__ocr3_1__"
+
 // registryConfig is the config of a capability's oracle as the node gives it through the capabilities registry: as
 // the node's own oracles run it, digest included.
 type registryConfig struct {
 	registry     registry.CapabilitiesRegistry
 	capabilityID string
 	donID        uint32
+	// key is the config's key in the capability's OCR configs.
+	key string
 }
 
 func (c *registryConfig) Notify() <-chan struct{} { return nil }
@@ -69,9 +74,10 @@ func (c *registryConfig) latest(ctx context.Context) (ocrtypes.ContractConfig, e
 		return ocrtypes.ContractConfig{}, err
 	}
 
-	cc, ok := cfg.Ocr3Configs[capabilitiespb.OCR3ConfigDefaultKey]
+	cc, ok := cfg.Ocr3Configs[c.key]
 	if !ok {
-		return ocrtypes.ContractConfig{}, fmt.Errorf("the registry has no OCR config for %s on DON %d", c.capabilityID, c.donID)
+		return ocrtypes.ContractConfig{}, fmt.Errorf("the registry has no OCR config with key %s for %s on DON %d",
+			c.key, c.capabilityID, c.donID)
 	}
 
 	return cc, nil

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smartcontractkit/libocr/offchainreporting2plus/ocr3_1confighelper"
 	"github.com/smartcontractkit/libocr/offchainreporting2plus/ocr3types"
 	ocrtypes "github.com/smartcontractkit/libocr/offchainreporting2plus/types"
 
@@ -48,6 +49,32 @@ func TestEmbeddedConfigIsSharedByInstances(t *testing.T) {
 	}
 }
 
+func TestEmbeddedConfig3_1(t *testing.T) {
+	t.Parallel()
+	config, err := embeddedConfig(testInstances)
+	require.NoError(t, err)
+	config3_1, err := embeddedConfig3_1(testInstances)
+	require.NoError(t, err)
+
+	pub, err := ocr3_1confighelper.PublicConfigFromContractConfig(ocr3_1confighelper.CheckPublicConfigLevelDefault, config3_1)
+	require.NoError(t, err, "OCR 3.1 oracles run the production checks on every config")
+	assert.Equal(t, (testInstances-1)/3, pub.F)
+	assert.Equal(t, config.Signers, config3_1.Signers)
+	assert.Equal(t, config.Transmitters, config3_1.Transmitters)
+	assert.NotEqual(t, config.ConfigDigest, config3_1.ConfigDigest, "endpoints are keyed by digest")
+
+	reg := &fakeRegistry{configs: map[string]ocrtypes.ContractConfig{
+		capabilitiespb.OCR3ConfigDefaultKey: config, ocr3_1ConfigKey: config3_1}}
+	last := testInstances - 1
+	id, err := nodeIdentity(t.Context(), testEmbeddedClient(t, last),
+		&registryConfig{registry: reg, capabilityID: "test@1.0.0", key: ocr3_1ConfigKey})
+	require.NoError(t, err)
+	assert.Equal(t, config3_1.Transmitters[last], id.TransmitAccount)
+	got, err := id.ContractConfigTracker.LatestConfig(t.Context(), 0)
+	require.NoError(t, err)
+	assert.Equal(t, config3_1, got)
+}
+
 // testIdentity is instance id's identity in an embedded run of testInstances, found as NewRegistryOracle finds it.
 func testIdentity(t *testing.T, id int) identity {
 	t.Helper()
@@ -69,7 +96,8 @@ func testRegistryConfig(t *testing.T) *registryConfig {
 	config, err := embeddedConfig(testInstances)
 	require.NoError(t, err)
 	return &registryConfig{registry: &fakeRegistry{configs: map[string]ocrtypes.ContractConfig{
-		capabilitiespb.OCR3ConfigDefaultKey: config}}, capabilityID: "test@1.0.0"}
+		capabilitiespb.OCR3ConfigDefaultKey: config}}, capabilityID: "test@1.0.0",
+		key: capabilitiespb.OCR3ConfigDefaultKey}
 }
 
 func testLocalConfig() ocrtypes.LocalConfig {

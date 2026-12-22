@@ -9,6 +9,7 @@ import (
 	"github.com/smartcontractkit/libocr/offchainreporting2plus/ocr3types"
 	ocrtypes "github.com/smartcontractkit/libocr/offchainreporting2plus/types"
 
+	capabilitiespb "github.com/smartcontractkit/chainlink-common/pkg/capabilities/pb"
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities/registry"
 
 	keystoreocr "github.com/smartcontractkit/capabilities/libs/capability/keystore/ocr"
@@ -21,7 +22,8 @@ func NewRegistryOracle[RI ReportInfo](ctx context.Context, args libocr.OCR3Oracl
 	keystore keystoreocr.Client, reg registry.CapabilitiesRegistry, capabilityID string, donID uint32) (libocr.Oracle, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	config := &registryConfig{registry: reg, capabilityID: capabilityID, donID: donID}
+	config := &registryConfig{registry: reg, capabilityID: capabilityID, donID: donID,
+		key: capabilitiespb.OCR3ConfigDefaultKey}
 	id, err := nodeIdentity(ctx, keystore, config)
 	if err != nil {
 		return nil, err
