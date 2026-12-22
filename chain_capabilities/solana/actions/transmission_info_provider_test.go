@@ -46,8 +46,11 @@ func expectProviderFilterRegistrations(svc *mocks.SolanaService, programID solan
 	svc.EXPECT().UnregisterLogTracking(mock.Anything, eventReportInProgress+"_"+programID.String()).
 		Return(nil).Once()
 
+	svc.EXPECT().UnregisterLogTracking(mock.Anything, eventReportProcessed+"_"+programID.String()+"_v2").
+		Return(nil).Once()
+
 	svc.EXPECT().RegisterLogTracking(mock.Anything, mock.MatchedBy(func(q soltypes.LPFilterQuery) bool {
-		return q.Name == eventReportProcessed+"_"+programID.String()+"_v2" &&
+		return q.Name == eventReportProcessed+"_"+programID.String()+"_v3" &&
 			q.EventName == eventReportProcessed &&
 			q.EventSig == testSigProcessed &&
 			bytes.Equal(q.ContractIdlJSON, idlJSON) &&
@@ -76,7 +79,7 @@ func newTestProvider(t *testing.T) (*mocks.SolanaService, *OnChainTransmissionIn
 
 // forwarderLogQueryMatcher matches QueryTrackedLogs expressions built for a forwarder event:
 // event signature, forwarder program address, transmission id subkey and forwarder state subkey.
-func forwarderLogQueryMatcher(sig soltypes.EventSignature, transmissionID [32]byte, programID, forwarderState solana.PublicKey) interface{} {
+func forwarderLogQueryMatcher(sig soltypes.EventSignature, transmissionID [32]byte, programID, forwarderState solana.PublicKey) any {
 	return mock.MatchedBy(func(exprs []query.Expression) bool {
 		if len(exprs) != 4 {
 			return false
@@ -154,13 +157,28 @@ func TestNewOnChainTransmissionInfoProvider(t *testing.T) {
 		require.ErrorContains(t, err, "failed to unregister legacy ReportInProgress log filter")
 	})
 
+	t.Run("legacy report processed filter unregistration fails", func(t *testing.T) {
+		t.Parallel()
+		svc := mocks.NewSolanaService(t)
+		expectedErr := errors.New("unregistration failed")
+
+		svc.EXPECT().RegisterLogTracking(mock.Anything, mock.Anything).Return(nil).Once()
+		svc.EXPECT().UnregisterLogTracking(mock.Anything, mock.Anything).Return(nil).Once()
+		svc.EXPECT().UnregisterLogTracking(mock.Anything, mock.Anything).Return(expectedErr).Once()
+
+		_, err := newOnChainTransmissionInfoProvider(t.Context(),
+			solana.NewWallet().PublicKey(), solana.NewWallet().PublicKey(), mocks.WrapSolanaService(svc))
+		require.Error(t, err)
+		require.ErrorContains(t, err, "failed to unregister legacy ReportProcessed log filter")
+	})
+
 	t.Run("report processed filter registration fails", func(t *testing.T) {
 		t.Parallel()
 		svc := mocks.NewSolanaService(t)
 		expectedErr := errors.New("registration failed")
 
 		svc.EXPECT().RegisterLogTracking(mock.Anything, mock.Anything).Return(nil).Once()
-		svc.EXPECT().UnregisterLogTracking(mock.Anything, mock.Anything).Return(nil).Once()
+		svc.EXPECT().UnregisterLogTracking(mock.Anything, mock.Anything).Return(nil).Twice()
 		svc.EXPECT().RegisterLogTracking(mock.Anything, mock.Anything).Return(expectedErr).Once()
 
 		_, err := newOnChainTransmissionInfoProvider(t.Context(),

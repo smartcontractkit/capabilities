@@ -25,7 +25,6 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
-	"github.com/smartcontractkit/chainlink-common/x/config/markup/tomlmarkup"
 )
 
 // fake stands in for a generated capability server, which is what a real constructor returns. Only
@@ -162,7 +161,7 @@ func httpGet(ctx context.Context, url string) (*http.Response, error) {
 func freePort(t *testing.T) int {
 	t.Helper()
 
-	l, err := net.Listen("tcp", ":0")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port := l.Addr().(*net.TCPAddr).Port
 	require.NoError(t, l.Close())
@@ -230,6 +229,18 @@ func TestRunProvidesItsDependencies(t *testing.T) {
 	assert.NotNil(t, gotLimits.Settings)
 	assert.NotNil(t, gotLimits.Meter)
 	assert.NotNil(t, gotClock)
+}
+
+// TestRunProvidesTheCapabilitiesConfig covers what the node spawned this process with, such as its shard.
+func TestRunProvidesTheCapabilitiesConfig(t *testing.T) {
+	var got CapabilitiesConfig
+
+	require.NoError(t, execute(t, logger.Test(t), func(i do.Injector) (Capability, error) {
+		got = do.MustInvoke[CapabilitiesConfig](i)
+		return newFake(), nil
+	}, "run", "--capabilities.shard-index", "3"))
+
+	assert.Equal(t, uint32(3), got.ShardIndex)
 }
 
 // TestBareCommandRunsInCompatibilityMode covers a bare <command>, which is how the core node starts
@@ -349,9 +360,9 @@ func TestWithConfig(t *testing.T) {
 		assert.Equal(t, appConf{Name: "node", Count: 3}, *conf)
 	})
 
-	t.Run("reads a config file in the markup given by WithMarkup", func(t *testing.T) {
+	t.Run("reads a TOML config file", func(t *testing.T) {
 		path := writeConfig(t, "config.toml", "[cron]\nName = 'node'\nCount = 3\n")
-		conf, err := compatWith(t, []Option{WithMarkup(tomlmarkup.New())}, "--config", path)
+		conf, err := compat(t, "--config", path)
 		require.ErrorContains(t, err, "must be started by a go-plugin host")
 		assert.Equal(t, appConf{Name: "node", Count: 3}, *conf)
 	})

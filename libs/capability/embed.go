@@ -9,11 +9,13 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/samber/do/v2"
+
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities/registry"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
 	"github.com/smartcontractkit/chainlink-common/pkg/services"
+	"github.com/smartcontractkit/chainlink-common/pkg/settings"
 )
 
 // RunInjector is what the run command builds a capability from. Register what a capability needs on it
@@ -41,7 +43,7 @@ type startConfig struct {
 	capabilities CapabilitiesConfig
 	grpc         GRPCConfig
 	grpcOpts     *loop.GRPCOpts
-	settings     *loop.AtomicSettings
+	settings     *settings.Atomic
 	overrides    []func(*Injector) error
 }
 
@@ -54,7 +56,7 @@ func WithProvider(provide func(*Injector) error) StartOption {
 	return func(c *startConfig) { c.overrides = append(c.overrides, provide) }
 }
 
-func withNode(capabilities CapabilitiesConfig, grpc GRPCConfig, grpcOpts *loop.GRPCOpts, settings *loop.AtomicSettings) StartOption {
+func withNode(capabilities CapabilitiesConfig, grpc GRPCConfig, grpcOpts *loop.GRPCOpts, settings *settings.Atomic) StartOption {
 	return func(c *startConfig) {
 		c.capabilities = capabilities
 		c.grpc = grpc
@@ -92,13 +94,14 @@ func StartCapabilities[T Capability](ctx context.Context, lggr logger.Logger, ba
 			instLggr = logger.Named(lggr, fmt.Sprintf("Instance%d", id))
 		}
 
-		reg, err := startRegistry(ctx, instLggr, cfg.capabilities, cfg.grpc, *cfg.grpcOpts)
+		info := InstanceInfo{ID: id, Total: total}
+		reg, err := startRegistry(ctx, instLggr, cfg.capabilities, info, cfg.grpc, *cfg.grpcOpts)
 		if err != nil {
 			return built, svcs, fmt.Errorf("failed to start registry: %w", err)
 		}
 		svcs = append(svcs, reg)
 
-		c, err := startCapability(ctx, instLggr, base.Clone(), InstanceInfo{ID: id, Total: total}, ctor, reg, cfg)
+		c, err := startCapability(ctx, instLggr, base.Clone(), info, ctor, reg, cfg)
 		if err != nil {
 			return built, svcs, err
 		}
@@ -115,8 +118,10 @@ func startCapability[T Capability](ctx context.Context, lggr logger.Logger, i *I
 
 	if err := errors.Join(
 		i.ProvideValue(info),
+		i.ProvideValue(*cfg.grpcOpts),
 		i.ProvideValue(lggr),
 		i.ProvideValue[registry.CapabilitiesRegistry](reg),
+		i.ProvideValue(cfg.capabilities),
 		i.ProvideValue(newLimitsFactory(lggr, cfg.settings)),
 		i.ProvideValue[clockwork.Clock](clockwork.NewRealClock()),
 	); err != nil {
@@ -138,6 +143,15 @@ func startCapability[T Capability](ctx context.Context, lggr logger.Logger, i *I
 	// Reflection is needed because something like Capability((*CronServer)(nil)) == nil is false
 	if v := reflect.ValueOf(c); !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil()) {
 		return zero, errors.New("failed to instantiate capability: the constructor returned neither a capability nor an error")
+	}
+
+	capInfo, err := c.Info(ctx)
+	if err != nil {
+		return zero, fmt.Errorf("failed to get the capability's info: %w", err)
+	}
+
+	if err = i.ProvideValue(capInfo); err != nil {
+		return zero, fmt.Errorf("failed to provide the capability's info: %w", err)
 	}
 
 	if err = c.Start(ctx); err != nil {

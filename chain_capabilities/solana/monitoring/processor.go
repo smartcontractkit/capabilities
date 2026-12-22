@@ -27,26 +27,8 @@ func NewProcessor(emitter beholder.ProtoEmitter, metrics Metrics) (beholder.Prot
 func (p *processor) Process(ctx context.Context, m proto.Message, attrKVs ...any) error {
 	switch msg := m.(type) {
 	// -- WriteReport --
-	case *WriteReportInitiated:
-		if err := p.emitter.EmitWithLog(ctx, msg, attrKVs...); err != nil {
-			return fmt.Errorf("failed to emit WriteReportInitiated log: %w", err)
-		}
-	case *WriteReportSuccess:
-		if err := p.emitter.EmitWithLog(ctx, msg, attrKVs...); err != nil {
-			return fmt.Errorf("failed to emit WriteReportSuccess log: %w", err)
-		}
-		if err := p.metrics.OnWriteReportSuccess(ctx, msg); err != nil {
-			return fmt.Errorf("failed to publish WriteReportSuccess metrics: %w", err)
-		}
-	case *WriteReportError:
-		if err := p.emitter.EmitWithLog(ctx, msg, attrKVs...); err != nil {
-			return fmt.Errorf("failed to emit WriteReportError log: %w", err)
-		}
-		if !msg.GetIsUserError() {
-			if err := p.metrics.OnWriteReportError(ctx, msg); err != nil {
-				return fmt.Errorf("failed to publish WriteReportError metrics: %w", err)
-			}
-		}
+	// Initiated, success and error are logged and counted by the generated v2 server
+	// wrapper (capabilities_v2_action_*). Only sub-step events are handled here.
 	case *WriteReportComputeLimitMismatch:
 		if err := p.emitter.EmitWithLog(ctx, msg, attrKVs...); err != nil {
 			return fmt.Errorf("failed to emit WriteReportComputeLimitMismatch log: %w", err)

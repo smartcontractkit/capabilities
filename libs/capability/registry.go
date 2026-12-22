@@ -20,13 +20,23 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
 	"github.com/smartcontractkit/chainlink-common/pkg/services"
 
+	ocrtypes "github.com/smartcontractkit/libocr/offchainreporting2plus/types"
 	p2ptypes "github.com/smartcontractkit/libocr/ragep2p/types"
 )
 
-func newRegistry(lggr logger.Logger, cfg CapabilitiesConfig, grpcCfg GRPCConfig, grpcOpts loop.GRPCOpts) (*registryService, error) {
-	r := &registryService{local: registry.NewRegistry(lggr)}
+func newRegistry(lggr logger.Logger, cfg CapabilitiesConfig, info InstanceInfo, grpcCfg GRPCConfig,
+	grpcOpts loop.GRPCOpts) (*registryService, error) {
+	local := registry.NewRegistry(lggr)
+	r := &registryService{local: local, syncTimeout: syncTimeout}
+	if cfg.ProxyURL == "" {
+		metadata, err := newLocalMetadata(info, cfg.CapabilityDonID)
+		if err != nil {
+			return nil, err
+		}
 
-	if cfg.ProxyURL != "" {
+		r.metadata = metadata
+		local.SetRegistryMetadata(metadata)
+	} else {
 		dial := dialer(grpcOpts)
 		conn, err := dial(cfg.ProxyURL)
 		if err != nil {
@@ -50,21 +60,25 @@ func newRegistry(lggr logger.Logger, cfg CapabilitiesConfig, grpcCfg GRPCConfig,
 		r.fallback = remote.NewCapabilitiesRegistryClient(lggr, conn, transport)
 	}
 
-	r.Service, r.eng = services.Config{Name: "CapabilityRegistry", Close: r.close}.NewServiceEngine(lggr)
+	r.Service, r.eng = services.Config{Name: "CapabilityRegistry", Start: r.start, Close: r.close}.NewServiceEngine(lggr)
 	return r, nil
 }
 
-// dialer makes gRPC clients with the interceptors in opts. opts has no transport credentials, so
-// dialer adds insecure credentials.
+// dialer makes gRPC clients with the interceptors in opts. See Dial.
 func dialer(opts loop.GRPCOpts) func(target string) (*grpc.ClientConn, error) {
-	return func(target string) (*grpc.ClientConn, error) {
-		return grpc.NewClient(target, append(slices.Clone(opts.DialOpts), grpc.WithTransportCredentials(insecure.NewCredentials()))...)
-	}
+	return func(target string) (*grpc.ClientConn, error) { return Dial(opts, target) }
+}
+
+// Dial makes a gRPC client of a service the node serves the run, such as its capabilities registry, with the
+// interceptors in opts. opts has no transport credentials, so Dial adds insecure credentials.
+func Dial(opts loop.GRPCOpts, target string) (*grpc.ClientConn, error) {
+	return grpc.NewClient(target, append(slices.Clone(opts.DialOpts), grpc.WithTransportCredentials(insecure.NewCredentials()))...)
 }
 
 // startRegistry builds the registry and starts it.
-func startRegistry(ctx context.Context, lggr logger.Logger, cfg CapabilitiesConfig, grpcCfg GRPCConfig, grpcOpts loop.GRPCOpts) (*registryService, error) {
-	r, err := newRegistry(lggr, cfg, grpcCfg, grpcOpts)
+func startRegistry(ctx context.Context, lggr logger.Logger, cfg CapabilitiesConfig, info InstanceInfo, grpcCfg GRPCConfig,
+	grpcOpts loop.GRPCOpts) (*registryService, error) {
+	r, err := newRegistry(lggr, cfg, info, grpcCfg, grpcOpts)
 	if err != nil {
 		return nil, err
 	}
@@ -92,6 +106,57 @@ type registryService struct {
 	mu sync.Mutex
 	// added is what Add registered, so close undoes exactly that, in reverse.
 	added []string
+
+	// metadata is the registry's config when no node gives it any. Nil when the node does.
+	metadata *localMetadata
+
+	// syncTimeout is how long start waits for the node's registry to have synced.
+	syncTimeout time.Duration
+}
+
+// syncTimeout is how long a run waits for the node's registry to sync from chain before it fails.
+const syncTimeout = time.Minute
+
+// syncRetryInterval is how often start asks the node's registry whether it has synced.
+const syncRetryInterval = time.Second
+
+// start waits until the node's registry has synced from chain once, so every capability started after it sees the
+// DONs and configs the node launched it with. The node and this process race at boot, so start asks again until
+// syncTimeout passes, then fails the run. A registry that fails to start can't be closed, so start releases the
+// connection itself.
+func (r *registryService) start(ctx context.Context) error {
+	if r.fallback == nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, r.syncTimeout)
+	defer cancel()
+	ticker := time.NewTicker(syncRetryInterval)
+	defer ticker.Stop()
+	for {
+		_, err := r.fallback.LocalNode(ctx)
+		if err == nil {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return errors.Join(fmt.Errorf("the node's registry did not sync within %s: %w", r.syncTimeout, err),
+				r.conn.Close())
+		case <-ticker.C:
+		}
+	}
+}
+
+// AddOCR3Config gives every capability on the registry config as its OCR3 config under key. Only a registry with no
+// node behind it, as an embedded run's, takes config this way; a node gives its registry the config on chain.
+func (r *registryService) AddOCR3Config(key string, config ocrtypes.ContractConfig) error {
+	if r.metadata == nil {
+		return errors.New("this registry does not own its config locally")
+	}
+
+	r.metadata.addOCR3Config(key, config)
+	return nil
 }
 
 // close undoes every Add in reverse, then releases the connection the deregistrations travel on.

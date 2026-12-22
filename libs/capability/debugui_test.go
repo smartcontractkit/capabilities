@@ -1,7 +1,10 @@
 package capability
 
 import (
+	"context"
+	"encoding/json"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,6 +20,8 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
+	"github.com/smartcontractkit/chainlink-common/pkg/services"
+	"github.com/smartcontractkit/chainlink-protos/cre/go/sdk"
 	valuespb "github.com/smartcontractkit/chainlink-protos/cre/go/values/pb"
 )
 
@@ -187,6 +192,46 @@ func TestSchemaMetadata(t *testing.T) {
 	assert.Equal(t, "message", fields["SpendLimits"].Kind)
 }
 
+func TestGroupPayloads(t *testing.T) {
+	h := &debugHandler{instances: make([]Capability, 3)}
+	m := Method{Name: "Do", Input: &valuespb.Value{}}
+	group := func(input string, instances ...int) debugGroup {
+		return debugGroup{Instances: instances, Input: json.RawMessage(input)}
+	}
+
+	payloads, err := h.groupPayloads(m, []debugGroup{group(`{"string_value": "a"}`, 0, 2), group(`{"string_value": "b"}`, 1)})
+	require.NoError(t, err)
+	require.Len(t, payloads, 3)
+	got := &valuespb.Value{}
+	require.NoError(t, payloads[0].UnmarshalTo(got))
+	assert.Equal(t, "a", got.GetStringValue())
+	require.NoError(t, payloads[1].UnmarshalTo(got))
+	assert.Equal(t, "b", got.GetStringValue())
+	require.NoError(t, payloads[2].UnmarshalTo(got))
+	assert.Equal(t, "a", got.GetStringValue(), "instances in a group get the same payload")
+
+	payloads, err = h.groupPayloads(m, []debugGroup{group(`{}`, 0, 1)})
+	require.NoError(t, err)
+	assert.Nil(t, payloads[2], "an instance in no group is not called")
+
+	for _, tt := range []struct {
+		name   string
+		groups []debugGroup
+		want   string
+	}{
+		{"no instance in any group", []debugGroup{}, "no instance is in any group"},
+		{"an instance in two groups", []debugGroup{group(`{}`, 0, 1), group(`{}`, 1, 2)}, "instance 1 is in two groups"},
+		{"an instance there is not", []debugGroup{group(`{}`, 0, 1, 2, 3)}, "no instance 3"},
+		{"a group claiming nothing", []debugGroup{group(`{}`), group(`{}`, 0, 1, 2)}, "claims no instances"},
+		{"an input that is not the method's", []debugGroup{group(`{"nope": 1}`, 0, 1, 2)}, "group 1"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := h.groupPayloads(m, tt.groups)
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
 func TestFillDebugMetadata(t *testing.T) {
 	var first, second capabilities.RequestMetadata
 	fillDebugMetadata(&first)
@@ -202,4 +247,82 @@ func TestFillDebugMetadata(t *testing.T) {
 	assert.Equal(t, "mine", given.WorkflowID, "what the page sends is kept")
 	assert.Equal(t, uint32(7), given.WorkflowDonID)
 	assert.NotEmpty(t, given.WorkflowOwner)
+
+	_, err := strconv.Atoi(first.ReferenceID)
+	assert.NoError(t, err, "the report method reads the reference ID as an integer")
+}
+
+func TestReportOutput(t *testing.T) {
+	payload, err := anypb.New(&sdk.ReportResponse{
+		ConfigDigest:  []byte{1},
+		SeqNr:         2,
+		ReportContext: []byte{3},
+		RawReport:     []byte{4},
+		Sigs:          []*sdk.AttributedSignature{{SignerId: 2}, {SignerId: 1}},
+	})
+	require.NoError(t, err)
+
+	r := debugOutput(&sdk.ReportResponse{}, payload, nil, true)
+	require.Empty(t, r.Error)
+	require.Nil(t, r.Output, "the report is not shown as a whole")
+	require.NotNil(t, r.Report)
+	assert.JSONEq(t, `{"config_digest": "0x01", "seq_nr": "2", "report_context": "0x03", "raw_report": "0x04", "sigs": [[{"signature": "0x", "signer_id": 2}, {"signature": "0x", "signer_id": 1}]]}`, string(r.Report.Body), "the report is shown as it is, with one instance's signatures")
+}
+
+// reportInstance returns a report whose body and envelope are its own.
+type reportInstance struct {
+	services.Service
+	capabilities.ExecutableAndTriggerCapability
+	report  []byte
+	digest  []byte
+	seqNr   uint64
+	context []byte
+	signers []uint32
+}
+
+func (reportInstance) Methods() []Method { return nil }
+
+func (r reportInstance) Execute(context.Context, capabilities.CapabilityRequest) (capabilities.CapabilityResponse, error) {
+	sigs := make([]*sdk.AttributedSignature, len(r.signers))
+	for i, s := range r.signers {
+		sigs[i] = &sdk.AttributedSignature{SignerId: s}
+	}
+
+	payload, err := anypb.New(&sdk.ReportResponse{
+		ConfigDigest: r.digest, SeqNr: r.seqNr, ReportContext: r.context, RawReport: r.report, Sigs: sigs,
+	})
+	return capabilities.CapabilityResponse{Payload: payload}, err
+}
+
+func TestExecuteIgnoresReportSignatures(t *testing.T) {
+	m := Method{Name: "Report", Input: &sdk.ReportRequest{}, Output: &sdk.ReportResponse{}}
+	show := func(payload *anypb.Any, err error) debugResult {
+		return debugOutput(m.Output, payload, err, true)
+	}
+	cs := []Capability{
+		reportInstance{report: []byte{1}, digest: []byte{1}, seqNr: 1, context: []byte{1}, signers: []uint32{1}},
+		reportInstance{report: []byte{1}, digest: []byte{1}, seqNr: 1, context: []byte{1}, signers: []uint32{1, 2}},
+	}
+	requests := []capabilities.CapabilityRequest{{Method: "Report"}, {Method: "Report"}}
+
+	r := (&debugHandler{}).execute(t.Context(), show, cs, nil, requests, true)
+	require.Empty(t, r.Error, "reports that differ only in their signatures agree")
+	require.Empty(t, r.Instances)
+	require.NotNil(t, r.Report)
+	assert.JSONEq(t, `{"config_digest": "0x01", "seq_nr": "1", "report_context": "0x01", "raw_report": "0x01", "sigs": [[{"signature": "0x", "signer_id": 1}], [{"signature": "0x", "signer_id": 1}, {"signature": "0x", "signer_id": 2}]]}`, string(r.Report.Body), "one body with every instance's signatures")
+}
+
+func TestExecuteReportBodiesDiffer(t *testing.T) {
+	m := Method{Name: "Report", Input: &sdk.ReportRequest{}, Output: &sdk.ReportResponse{}}
+	show := func(payload *anypb.Any, err error) debugResult {
+		return debugOutput(m.Output, payload, err, true)
+	}
+	cs := []Capability{reportInstance{report: []byte{1}}, reportInstance{report: []byte{2}}}
+	requests := []capabilities.CapabilityRequest{{Method: "Report"}, {Method: "Report"}}
+
+	r := (&debugHandler{}).execute(t.Context(), show, cs, nil, requests, true)
+	require.Contains(t, r.Error, "instances disagree", "different report bodies are a real disagreement")
+	require.Len(t, r.Instances, 2)
+	assert.JSONEq(t, `{"config_digest": "0x", "seq_nr": "0", "report_context": "0x", "raw_report": "0x01", "sigs": [[]]}`, string(r.Instances[0].Report.Body))
+	assert.JSONEq(t, `{"config_digest": "0x", "seq_nr": "0", "report_context": "0x", "raw_report": "0x02", "sigs": [[]]}`, string(r.Instances[1].Report.Body))
 }

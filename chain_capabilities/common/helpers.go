@@ -14,6 +14,7 @@ import (
 	ocrtypes "github.com/smartcontractkit/chainlink-common/pkg/capabilities/consensus/ocr3/types"
 	caperrors "github.com/smartcontractkit/chainlink-common/pkg/capabilities/errors"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
 	"github.com/smartcontractkit/chainlink-common/pkg/utils/retry"
@@ -223,3 +224,17 @@ func isNonReadMethod(method string) bool {
 		return false
 	}
 }
+
+// StartServices starts services in order. If one fails, the services already
+// started are closed in reverse order. Nothing closes the capability after a
+// failed Initialise, so anything left running would spin forever against the
+// connections the LOOP server closes.
+func StartServices(ctx context.Context, toStart ...services.StartClose) error {
+	var ms services.MultiStart
+	return ms.Start(ctx, toStart...)
+}
+
+// OracleService adapts core.Oracle, whose Close takes a context, to services.StartClose.
+type OracleService struct{ core.Oracle }
+
+func (o OracleService) Close() error { return o.Oracle.Close(context.Background()) }

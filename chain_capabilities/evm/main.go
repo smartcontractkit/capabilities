@@ -25,6 +25,7 @@ import (
 
 	"github.com/smartcontractkit/capabilities/chain_capabilities/common/gasmeter"
 	ts "github.com/smartcontractkit/capabilities/chain_capabilities/common/transmission_schedule"
+	"github.com/smartcontractkit/capabilities/chain_capabilities/common/txevents"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/evm/actions"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/evm/config"
 	"github.com/smartcontractkit/capabilities/chain_capabilities/evm/monitoring"
@@ -34,9 +35,11 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	evmcappb "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm"
 	evmcapserver "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/evm/server"
+	capmon "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/monitoring"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
 	"github.com/smartcontractkit/chainlink-common/pkg/resourcemanager"
+	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/settings/limits"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
@@ -87,7 +90,7 @@ func main() {
 			limitsFactory: s.LimitsFactory,
 			meteringCfg:   s.MeteringConfig(),
 		})
-	}, loop.WithOtelViews(append(consMetrics.MetricViews(), monitoring.MetricViews()...)))
+	}, loop.WithOtelViews(append(append(consMetrics.MetricViews(), monitoring.MetricViews()...), capmon.MetricViews()...)))
 }
 
 func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies core.StandardCapabilitiesDependencies) error {
@@ -178,12 +181,17 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		c.lggr.Infow("DeltaStage not configured, transmission scheduling disabled")
 	}
 
+	txEmitter, err := txevents.NewEmitter(c.lggr, cfg.TxEvents)
+	if err != nil {
+		return err
+	}
 	c.EVM, err = actions.NewEVM(*cfg, evmRelayer, c.lggr, processor, messageBuilder, c.consensusHandler, c.chainSelector, c.limitsFactory, scheduler)
 	if err != nil {
 		return fmt.Errorf("failed to init evm relayer for chainID %d from relayer: %w", cfg.ChainID, err)
 	}
 	c.gasMeter = gasmeter.New(c.lggr, c.meteringCfg, c.chainSelector, capabilityDonID)
 	c.WithGasMeter(c.gasMeter)
+	c.WithTxEvents(txEmitter)
 
 	// TODO: add org resolver
 	capabilityID := fmt.Sprintf("%s (%d)", c.id, cfg.ChainID)
@@ -213,14 +221,12 @@ func (c *capabilityGRPCService) Initialise(ctx context.Context, dependencies cor
 		return fmt.Errorf("error when creating oracle: %w", err)
 	}
 
-	startServices := []interface{ Start(context.Context) error }{c.consensusHandler, c.requestPoller, c.oracle, c.heightProvider, c.triggerService}
+	toStart := []services.StartClose{c.consensusHandler, c.requestPoller, capcommon.OracleService{Oracle: c.oracle}, c.heightProvider, c.triggerService}
 	if c.gasMeter != nil {
-		startServices = append(startServices, c.gasMeter)
+		toStart = append(toStart, c.gasMeter)
 	}
-	for _, service := range startServices {
-		if err := service.Start(ctx); err != nil {
-			return err
-		}
+	if err := capcommon.StartServices(ctx, toStart...); err != nil {
+		return err
 	}
 
 	c.lggr.Infof("Successfully initialised %s", CapabilityName)
@@ -270,6 +276,8 @@ func (c *capabilityGRPCService) unmarshalConfig(configStr string) (*config.Confi
 		c.lggr.Infof("MaxUnknownRequestsCacheSize is zero, setting to %d.", cfg.MaxUnknownRequestsCacheSize)
 	}
 
+	cfg.TxEvents = cfg.TxEvents.Normalized()
+
 	// DeltaStage is optional - if not set, transmission scheduling will be disabled
 	return &cfg, nil
 }
@@ -281,7 +289,25 @@ func (c *capabilityGRPCService) Start(_ context.Context) error {
 
 func (c *capabilityGRPCService) Close() error {
 	c.lggr.Infof("Closing %s", CapabilityName)
-	errs := errors.Join(c.EVM.Close(), c.requestPoller.Close(), c.consensusHandler.Close(), c.oracle.Close(context.Background()), c.triggerService.Close(), c.heightProvider.Close())
+	var errs error
+	if c.EVM != nil {
+		errs = errors.Join(errs, c.EVM.Close())
+	}
+	if c.requestPoller != nil {
+		errs = errors.Join(errs, c.requestPoller.Close())
+	}
+	if c.consensusHandler != nil {
+		errs = errors.Join(errs, c.consensusHandler.Close())
+	}
+	if c.oracle != nil {
+		errs = errors.Join(errs, c.oracle.Close(context.Background()))
+	}
+	if c.triggerService != nil {
+		errs = errors.Join(errs, c.triggerService.Close())
+	}
+	if c.heightProvider != nil {
+		errs = errors.Join(errs, c.heightProvider.Close())
+	}
 	if c.gasMeter != nil {
 		errs = errors.Join(errs, c.gasMeter.Close())
 	}

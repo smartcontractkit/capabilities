@@ -1,27 +1,9 @@
 syntax = "proto3";
 package chain_capabilities.solana;
-option go_package = "github.com/smartcontractkit/capabilities/chain_capabilities/solana;monitoring";
 
 import "libs/monitoring/execution_context.proto";
 
-message WriteReportInitiated {
-  WriteReportRequest req = 1;
-  monitoring.ExecutionContext execution_context = 20;
-}
-
-message WriteReportSuccess {
-  WriteReportRequest req = 1;
-  int32 log_count = 2;
-  monitoring.ExecutionContext execution_context = 20;
-}
-
-message WriteReportError {
-  WriteReportRequest req = 1;
-  string summary = 2;
-  string cause = 3;
-  bool isUserError = 4;
-  monitoring.ExecutionContext execution_context = 20;
-}
+option go_package = "github.com/smartcontractkit/capabilities/chain_capabilities/solana;monitoring";
 
 message WriteReportTxFeeCalculationError {
   WriteReportRequest req = 1;
@@ -70,4 +52,3 @@ message AttributedSignature {
   bytes signature = 1;
   uint32 signer_id = 2;
 }
-

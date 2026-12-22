@@ -1018,7 +1018,7 @@ func TestGetFee(t *testing.T) {
 			Meta: &soltypes.TransactionMeta{Fee: txFeeInLamports},
 		}, nil)
 
-		feeInLamports, err := wr.getFee(t.Context(), sig)
+		feeInLamports, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.NoError(t, err)
 		require.Equal(t, txFeeInLamports, feeInLamports)
 	})
@@ -1038,7 +1038,7 @@ func TestGetFee(t *testing.T) {
 			Meta: &soltypes.TransactionMeta{Fee: txFeeInLamports},
 		}, nil)
 
-		feeInLamports, err := wr.getFee(t.Context(), sig)
+		feeInLamports, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.NoError(t, err)
 		require.Equal(t, txFeeInLamports, feeInLamports)
 	})
@@ -1056,7 +1056,7 @@ func TestGetFee(t *testing.T) {
 		mockSolanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(
 			(*soltypes.GetTransactionReply)(nil), errors.New("rpc error"))
 
-		_, err := wr.getFee(t.Context(), sig)
+		_, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "failed to get transaction")
 	})
@@ -1074,7 +1074,7 @@ func TestGetFee(t *testing.T) {
 		mockSolanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(
 			(*soltypes.GetTransactionReply)(nil), nil)
 
-		_, err := wr.getFee(t.Context(), sig)
+		_, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "empty transaction response")
 	})
@@ -1092,7 +1092,7 @@ func TestGetFee(t *testing.T) {
 		mockSolanaService.On("GetTransaction", mock.Anything, mock.Anything).Return(
 			&soltypes.GetTransactionReply{Meta: nil}, nil)
 
-		_, err := wr.getFee(t.Context(), sig)
+		_, _, err := wr.getFeeAndStatus(t.Context(), sig)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "empty transaction meta")
 	})
@@ -1422,4 +1422,19 @@ func TestInvokeOnReport_EncodesV1Transaction(t *testing.T) {
 	tx, err := solana.TransactionFromBase64(encoded)
 	require.NoError(t, err)
 	require.Equal(t, solana.MessageVersionV1, tx.Message.GetVersion())
+}
+
+func TestPayerOutflowLamports(t *testing.T) {
+	// Real mainnet tx: fee 5000 + 517575 rent for a created account.
+	require.Equal(t, uint64(522575), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{3047309561, 0}, PostBalances: []uint64{3046786986, 517575},
+	}))
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{Fee: 5000}))
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{100}, PostBalances: []uint64{100, 1},
+	}))
+	// Refund larger than fee must not go below the fee.
+	require.Equal(t, uint64(5000), payerOutflowLamports(&soltypes.TransactionMeta{
+		Fee: 5000, PreBalances: []uint64{100}, PostBalances: []uint64{200},
+	}))
 }

@@ -16,11 +16,6 @@ flowchart LR
 	capabilities/chain_capabilities/stellar --> capabilities/chain_capabilities/common
 	capabilities/chain_capabilities/stellar --> chainlink-framework/multinode
 	click capabilities/chain_capabilities/stellar href "https://github.com/smartcontractkit/capabilities"
-	capabilities/consensus --> capabilities/libs
-	capabilities/consensus --> cre-sdk-go
-	click capabilities/consensus href "https://github.com/smartcontractkit/capabilities"
-	capabilities/cron --> capabilities/libs
-	click capabilities/cron href "https://github.com/smartcontractkit/capabilities"
 	capabilities/http_action --> capabilities/libs
 	click capabilities/http_action href "https://github.com/smartcontractkit/capabilities"
 	capabilities/http_trigger --> capabilities/libs
@@ -31,8 +26,14 @@ flowchart LR
 	capabilities/integration_tests --> chainlink/v2
 	capabilities/integration_tests --> cre-sdk-go/capabilities/blockchain/evm
 	click capabilities/integration_tests href "https://github.com/smartcontractkit/capabilities"
+	capabilities/internalcapabilities/consensus --> capabilities/libs
+	capabilities/internalcapabilities/consensus --> cre-sdk-go
+	click capabilities/internalcapabilities/consensus href "https://github.com/smartcontractkit/capabilities"
+	capabilities/libs --> chainlink-common/keystore
 	capabilities/libs --> chainlink-common/x/config
 	click capabilities/libs href "https://github.com/smartcontractkit/capabilities"
+	capabilities/scheduler/cron --> capabilities/libs
+	click capabilities/scheduler/cron href "https://github.com/smartcontractkit/capabilities"
 	ccip-contract-examples/chains/evm
 	click ccip-contract-examples/chains/evm href "https://github.com/smartcontractkit/ccip-contract-examples"
 	ccip-owner-contracts
@@ -239,12 +240,12 @@ flowchart LR
 		 capabilities/chain_capabilities/evm
 		 capabilities/chain_capabilities/solana
 		 capabilities/chain_capabilities/stellar
-		 capabilities/consensus
-		 capabilities/cron
 		 capabilities/http_action
 		 capabilities/http_trigger
 		 capabilities/integration_tests
+		 capabilities/internalcapabilities/consensus
 		 capabilities/libs
+		 capabilities/scheduler/cron
 	end
 	click capabilities-repo href "https://github.com/smartcontractkit/capabilities"
 
