@@ -1477,7 +1477,14 @@ func TestInvokeOnReport_EncodesV1Transaction(t *testing.T) {
 	forwarderProgram := solana.PublicKey{2}
 	forwarderState := solana.PublicKey{3}
 	receiver := solana.PublicKey{4}
-	fc := newForwarderClient(mocks.WrapSolanaService(mockSvc), logger.Test(t), forwarderProgram, forwarderState, transmitter)
+	// Built directly: newForwarderClient writes the global ks_forwarder.ProgramID, which races with parallel tests.
+	fc := &forwarderClient{
+		SolanaService:      mocks.WrapSolanaService(mockSvc),
+		lggr:               logger.Test(t),
+		forwarderProgramID: forwarderProgram,
+		forwarderState:     forwarderState,
+		transmitter:        transmitter,
+	}
 
 	mockSvc.On("GetAccountInfoWithOpts", mock.Anything, mock.Anything).Return(&soltypes.GetAccountInfoReply{
 		Value: &soltypes.Account{Executable: true},
