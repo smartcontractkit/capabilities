@@ -78,6 +78,9 @@ type WriteReport struct {
 
 	gasMeter *gasmeter.Meter
 
+	// executed is set once the execution state account proved the report succeeded onchain during this
+	// execution. It is sticky: a later read from a lagging RPC must never undo it, and we never submit after it.
+	executed bool
 	// txReporter emits ChainTransactionObserved for the transaction this write bills.
 	// Nil when transaction events are disabled.
 	txReporter *txevents.Reporter
@@ -174,6 +177,9 @@ func (wr *WriteReport) executeWriteReport(
 		transmissionInfo, err = capcommon.WithQuickRetry(ctx, wr.lggr, func(ctx context.Context) (TransmissionInfo, error) {
 			return wr.transmissionInfoProvider.GetTransmissionInfo(ctx, transmissionID)
 		})
+		if errors.Is(err, ErrExecutionStateWithoutLog) {
+			transmissionInfo, err = wr.waitForExecutedLog(ctx, transmissionID)
+		}
 	} else {
 		transmissionInfo, prior, err = wr.pollTransmissionInfo(ctx, request, transmissionID, queuePosition)
 	}
@@ -220,6 +226,10 @@ func (wr *WriteReport) executeWriteReport(
 
 	if err := wr.reportSizeLimit.Check(ctx, commoncfg.SizeOf(request.Report.RawReport)); err != nil {
 		return nil, capabilities.ResponseMetadata{}, fmt.Errorf("%s report size exceeds limit: %w", capcommon.UserError, err)
+	}
+
+	if wr.executed {
+		return nil, capabilities.ResponseMetadata{}, errors.New("refusing to submit: report is already executed onchain")
 	}
 
 	wr.lggr.Debugw("Submitting transaction for report", "executionID", metadata.WorkflowExecutionID)
@@ -529,11 +539,14 @@ func (wr *WriteReport) fetchPriorTx(ctx context.Context, request *solcap.WriteRe
 		return &priorTxLimit{sig: sig, mismatch: mismatchErr.Error()}, nil
 	}
 
-	if reply.Version >= firstVersionWithInlineConfig {
-		// ComputeBudget instructions are no-ops in such transactions, so only the inline
-		// transaction config counts. An unset limit means 0 compute units in v1.
+	// GetTransaction replies currently carry no transaction version over the wire, so an inline compute
+	// unit limit also identifies v1. When present it is authoritative: ComputeBudget instructions are
+	// no-ops in v1 transactions.
+	cfg := msg.TransactionConfig.ComputeUnitLimit
+	if cfg != nil || reply.Version >= firstVersionWithInlineConfig {
+		// An unset limit means 0 compute units in v1.
 		limit := uint32(0)
-		if cfg := msg.TransactionConfig.ComputeUnitLimit; cfg != nil {
+		if cfg != nil {
 			limit = min(*cfg, computebudget.MAX_COMPUTE_UNIT_LIMIT)
 		}
 		return &priorTxLimit{sig: sig, limit: limit, found: true}, nil
@@ -606,6 +619,10 @@ func (wr *WriteReport) pollTransmissionInfo(
 	for {
 		if info, pollErr := wr.transmissionInfoProvider.GetTransmissionInfo(ctx, transmissionID); pollErr != nil {
 			wr.lggr.Debugw("GetTransmissionInfo failed during polling", "error", pollErr, "attempt", attempt)
+			if errors.Is(pollErr, ErrExecutionStateWithoutLog) {
+				info, waitErr := wr.waitForExecutedLog(ctx, transmissionID)
+				return info, nil, waitErr
+			}
 		} else {
 			hadSuccessfulPoll = true
 			lastValid = info
@@ -648,6 +665,10 @@ func (wr *WriteReport) pollTransmissionInfo(
 					lastValid = finalInfo
 				} else {
 					wr.lggr.Debugw("Final GetTransmissionInfo at stage boundary failed", "error", finalErr)
+					if errors.Is(finalErr, ErrExecutionStateWithoutLog) {
+						info, waitErr := wr.waitForExecutedLog(ctx, transmissionID)
+						return info, nil, waitErr
+					}
 				}
 			}
 			if !hadSuccessfulPoll {
@@ -657,6 +678,33 @@ func (wr *WriteReport) pollTransmissionInfo(
 			wr.lggr.Infow("Delta stage has passed, returning transmission info")
 			return lastValid, prior, nil
 		case <-time.After(wait):
+		}
+	}
+}
+
+// waitForExecutedLog is called once the execution state account proves the report was executed onchain.
+// The transmission is final, so we never submit: we only wait for the ReportProcessed log, which holds the
+// signature needed for the reply and metering. It waits until ctx is done.
+func (wr *WriteReport) waitForExecutedLog(ctx context.Context, transmissionID [32]byte) (TransmissionInfo, error) {
+	wr.executed = true
+	wr.lggr.Infow("Report already executed onchain, waiting for ReportProcessed log")
+	for attempt := 0; ; attempt++ {
+		info, err := wr.transmissionInfoProvider.GetTransmissionInfo(ctx, transmissionID)
+		switch {
+		case err == nil && info.State == TransmissionStateSucceeded:
+			return info, nil
+		case err == nil:
+			// A lagging RPC may not see the execution state we already saw: the provider then falls back to logs
+			// and reports not attempted or failed. The report is executed, so keep waiting for the success log.
+			wr.lggr.Warnw("Ignoring non-success transmission state of an already executed report", "state", info.State, "attempt", attempt)
+			err = ErrExecutionStateWithoutLog
+		case !errors.Is(err, ErrExecutionStateWithoutLog):
+			wr.lggr.Debugw("GetTransmissionInfo failed while waiting for ReportProcessed log", "error", err, "attempt", attempt)
+		}
+		select {
+		case <-ctx.Done():
+			return TransmissionInfo{}, fmt.Errorf("timed out waiting for ReportProcessed log of an executed report: %w", err)
+		case <-time.After(min((100*time.Millisecond)<<min(attempt, 5), 2*time.Second)):
 		}
 	}
 }

@@ -253,6 +253,16 @@ func TestAssessFailedTransmission_PriorTxVerification(t *testing.T) {
 		d = newWR(t, spoof).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
 		require.True(t, d.retry)
 	})
+
+	t.Run("inline limit is authoritative when the reply carries no version", func(t *testing.T) {
+		t.Parallel()
+		low := uint32(100_000)
+		reply := legacyTxReply(high)
+		reply.Version = 0 // the version is dropped over the wire
+		reply.Transaction.AsParsedTransaction.Message.TransactionConfig = soltypes.TransactionConfig{ComputeUnitLimit: &low}
+		d := newWR(t, reply).assessFailedTransmission(t.Context(), request, info, monitoring.TelemetryContext{}, false, nil)
+		require.True(t, d.retry)
+	})
 }
 
 // A v1 message carries its limit only in the inline TransactionConfig; there is no ComputeBudget
