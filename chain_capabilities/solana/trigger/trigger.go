@@ -545,6 +545,9 @@ func (lts *SolanaLogTriggerService) startPolling(ctx context.Context, telemetryC
 				lts.logAndEmitError(ctx, telemetryContext, triggerID, summary, err.Error())
 				continue
 			}
+			// Log poller rows carry subkey values parsed per filter; scope to this trigger's filter so subkey
+			// comparers aren't evaluated against rows indexed by another filter on the same address and event.
+			expressions = append(expressions, solprimitives.NewFilterNameFilter(lts.generateFilterID(triggerID)))
 
 			sentCount := 0
 			processedPages := 0

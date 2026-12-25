@@ -781,6 +781,118 @@ func TestSolanaLogTrigger_FilterExcludesAllEvents(t *testing.T) {
 	require.NoError(t, capErr)
 }
 
+// Two triggers on the same program/event with different subkey paths. The log poller stores one row per
+// filter with subkey_values parsed by that filter's paths, and QueryTrackedLogs is not scoped by filter,
+// so trigger A's subkey comparer is evaluated against trigger B's row and matches a value A never indexed.
+func TestSolanaLogTrigger_SubkeyQueryNotScopedToOwnFilter(t *testing.T) {
+	dbURL := sqltest.TestURL(t)
+	db := sqltest.NewDB(t, dbURL)
+	lggr := logger.Test(t)
+
+	cfg := config.NewDefault()
+	rpcURL, programID := setupValidatorAndTestContract(t)
+	sc, err := client.NewClient(rpcURL, cfg, 5*time.Second, lggr)
+	require.NoError(t, err)
+
+	mc := client.NewMultiClient(func(context.Context) (client.ReaderWriter, error) {
+		return sc, nil
+	})
+
+	chainID, err := mc.ChainID(t.Context())
+	require.NoError(t, err)
+	orm := logpoller.NewORM(chainID.String(), db, lggr)
+	lp, err := logpoller.New(logger.Sugared(lggr), orm, mc, config.NewDefault(), chainID.String())
+	require.NoError(t, err)
+	require.NoError(t, lp.Start(t.Context()))
+
+	triggerSvc, err := NewLogTriggerService(LogTriggerServiceOpts{
+		SolanaService:                   relayer.NewRelayer(lggr, newMockChain(t, lp, sc), nil),
+		Logger:                          lggr,
+		Triggers:                        NewSolanaLogTriggerStore(),
+		LogTriggerPollInterval:          500 * time.Millisecond,
+		LogTriggerSendChannelBufferSize: 100,
+		Retention:                       24 * time.Hour,
+		MaxLogsKept:                     1000,
+		LimitsFactory:                   testLimitsFactory(t),
+		BeholderProcessor:               test.NopBeholderProcessor{},
+		MessageBuilder:                  monitoring.NewMessageBuilder(types.ChainInfo{}, capabilities.CapabilityInfo{}, ""),
+		TriggerEventStore:               capabilities.NewMemEventStore(),
+		CapabilityID:                    "test-cap",
+	})
+	require.NoError(t, err)
+	require.NoError(t, triggerSvc.Start(t.Context()))
+	defer func() {
+		require.NoError(t, triggerSvc.Close())
+		_ = lp.Close()
+	}()
+
+	idl, err := loadContractIDLJson()
+	require.NoError(t, err)
+	address, err := solana.PublicKeyFromBase58(programID)
+	require.NoError(t, err)
+
+	signer, err := solana.NewRandomPrivateKey()
+	require.NoError(t, err)
+	utils.FundAccounts(t, []solana.PrivateKey{signer}, rpc.New(rpcURL))
+
+	meta := capabilities.RequestMetadata{
+		WorkflowID:    "integration-test-workflow",
+		WorkflowOwner: "integration-test-owner",
+	}
+
+	// Trigger A: subkey 0 = U64Value, only u64_value > 999999999. Never satisfied by the emitted event.
+	impossibleValue := make([]byte, 8)
+	binary.BigEndian.PutUint64(impossibleValue, 999999999)
+	strictRequest := &solanacappb.FilterLogTriggerRequest{
+		Name:            "strict_u64_trigger",
+		Address:         address[:],
+		EventName:       "TestEvent",
+		ContractIdlJson: []byte(idl),
+		Subkeys: []*solanacappb.SubkeyConfig{{
+			Path: []string{"U64Value"},
+			Comparers: []*solanacappb.ValueComparator{{
+				Value:    impossibleValue,
+				Operator: solanacappb.ComparisonOperator_COMPARISON_OPERATOR_GT,
+			}},
+		}},
+	}
+
+	// Trigger B: same program and event, subkey 0 = StrVal. Its row stores "Hello, World!" bytes at
+	// subkey index 0, which compare greater than trigger A's big-endian threshold.
+	otherRequest := &solanacappb.FilterLogTriggerRequest{
+		Name:            "str_val_trigger",
+		Address:         address[:],
+		EventName:       "TestEvent",
+		ContractIdlJson: []byte(idl),
+		Subkeys:         []*solanacappb.SubkeyConfig{{Path: []string{"StrVal"}}},
+	}
+
+	strictCh, capErr := triggerSvc.RegisterLogTrigger(t.Context(), "strict_u64_trigger_id", meta, strictRequest)
+	require.NoError(t, capErr)
+	otherCh, capErr := triggerSvc.RegisterLogTrigger(t.Context(), "str_val_trigger_id", meta, otherRequest)
+	require.NoError(t, capErr)
+
+	_, err = emitLogReadTestEvent(t, sc, programID, signer, 12345)
+	require.NoError(t, err)
+
+	select {
+	case response := <-otherCh:
+		require.Contains(t, string(response.Trigger.Data), "Hello, World!")
+	case <-time.After(30 * time.Second):
+		t.Fatal("timeout waiting for event on trigger B; trigger B's row must exist for this test to be meaningful")
+	}
+
+	select {
+	case leaked := <-strictCh:
+		t.Fatalf("trigger A received an event that fails its own subkey filter (u64_value=12345, want > 999999999); "+
+			"it matched trigger B's subkey_values row: %+v", leaked)
+	case <-time.After(5 * time.Second):
+	}
+
+	require.NoError(t, triggerSvc.UnregisterLogTrigger(t.Context(), "strict_u64_trigger_id", meta, strictRequest))
+	require.NoError(t, triggerSvc.UnregisterLogTrigger(t.Context(), "str_val_trigger_id", meta, otherRequest))
+}
+
 const logReadTestProgramID = "J1zQwrBNBngz26jRPNWsUSZMHJwBwpkoDitXRV95LdK4"
 
 func setupValidatorAndTestContract(t *testing.T) (string, string) {
