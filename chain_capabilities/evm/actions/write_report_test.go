@@ -73,7 +73,7 @@ func newWriteReportTestFixture(t *testing.T) writeReportTestFixture {
 
 	signedReport := &workflowpb.ReportResponse{
 		RawReport:     encodedReportMetadata,
-		ReportContext: []byte{},
+		ReportContext: make([]byte, reportContextLen),
 		Sigs:          generateRandomSignatures(),
 	}
 	request := &evm.WriteReportRequest{
@@ -507,6 +507,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
 				Sigs: generateRandomSignatures(),
+				ReportContext: make([]byte, reportContextLen),
 			},
 		})
 		require.Error(t, err)
@@ -522,7 +523,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
 				RawReport:     encodedReportMetadata,
-				ReportContext: []byte{},
+				ReportContext: make([]byte, reportContextLen),
 				Sigs:          []*workflowpb.AttributedSignature{},
 			},
 		})
@@ -539,13 +540,37 @@ func TestWriteReport_InputValidation(t *testing.T) {
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
 				RawReport:     encodedReportMetadata,
-				ReportContext: []byte{},
+				ReportContext: make([]byte, reportContextLen),
 				Sigs:          generateRandomSignatures(),
 			},
 		})
 		require.Error(t, err)
 		require.Contains(t, "[3]InvalidArgument: unsupported report version: 20", err.Error())
 	})
+
+	for _, tc := range []struct {
+		name string
+		len  int
+	}{
+		{"Report context too short", 0},
+		{"Report context too long", reportContextLen + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, service := createMocksAndCapability(t, lggr)
+			reportMetadata := createTestReportMetadata()
+			encodedReportMetadata, _ := reportMetadata.Encode()
+			_, err := service.WriteReport(ctx, createTestRequestMetadata(reportMetadata), &evm.WriteReportRequest{
+				Receiver: testutils.NewAddress().Bytes(),
+				Report: &workflowpb.ReportResponse{
+					RawReport:     encodedReportMetadata,
+					ReportContext: make([]byte, tc.len),
+					Sigs:          generateRandomSignatures(),
+				},
+			})
+			require.Error(t, err)
+			require.Equal(t, fmt.Sprintf("[3]InvalidArgument: report context has invalid length: got %d, want 96", tc.len), err.Error())
+		})
+	}
 
 	t.Run("Workflow names do not match", func(t *testing.T) {
 		_, _, service := createMocksAndCapability(t, lggr)
@@ -557,7 +582,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
 				RawReport:     encodedReportMetadata,
-				ReportContext: []byte{},
+				ReportContext: make([]byte, reportContextLen),
 				Sigs:          generateRandomSignatures(),
 			},
 		})
@@ -575,7 +600,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
 				RawReport:     encodedReportMetadata,
-				ReportContext: []byte{},
+				ReportContext: make([]byte, reportContextLen),
 				Sigs:          generateRandomSignatures(),
 			},
 		})
@@ -594,7 +619,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
 				RawReport:     encodedReportMetadata,
-				ReportContext: []byte{},
+				ReportContext: make([]byte, reportContextLen),
 				Sigs:          generateRandomSignatures(),
 			},
 		})
@@ -613,7 +638,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
 				RawReport:     encodedReportMetadata,
-				ReportContext: []byte{},
+				ReportContext: make([]byte, reportContextLen),
 				Sigs:          generateRandomSignatures(),
 			},
 			GasConfig: &evm.GasConfig{GasLimit: belowMinimum},
@@ -628,13 +653,13 @@ func TestWriteReport_InputValidation(t *testing.T) {
 
 		require.NoError(t, service.validateInputsAndReportMetadata(createTestRequestMetadata(reportMetadata), &evm.WriteReportRequest{
 			Receiver:  testutils.NewAddress().Bytes(),
-			Report:    &workflowpb.ReportResponse{RawReport: encodedReportMetadata, Sigs: generateRandomSignatures()},
+			Report:    &workflowpb.ReportResponse{RawReport: encodedReportMetadata, ReportContext: make([]byte, reportContextLen), Sigs: generateRandomSignatures()},
 			GasConfig: nil,
 		}))
 
 		require.NoError(t, service.validateInputsAndReportMetadata(createTestRequestMetadata(reportMetadata), &evm.WriteReportRequest{
 			Receiver:  testutils.NewAddress().Bytes(),
-			Report:    &workflowpb.ReportResponse{RawReport: encodedReportMetadata, Sigs: generateRandomSignatures()},
+			Report:    &workflowpb.ReportResponse{RawReport: encodedReportMetadata, ReportContext: make([]byte, reportContextLen), Sigs: generateRandomSignatures()},
 			GasConfig: &evm.GasConfig{GasLimit: 0},
 		}))
 	})
@@ -1996,7 +2021,7 @@ func TestExecuteWriteReport_RaceConditionDuplicateInvocations(t *testing.T) {
 		Receiver: receiver,
 		Report: &workflowpb.ReportResponse{
 			RawReport:     encodedReportMetadata,
-			ReportContext: []byte{},
+			ReportContext: make([]byte, reportContextLen),
 			Sigs:          generateRandomSignatures(),
 		},
 	}
@@ -2004,7 +2029,7 @@ func TestExecuteWriteReport_RaceConditionDuplicateInvocations(t *testing.T) {
 		Receiver: receiver,
 		Report: &workflowpb.ReportResponse{
 			RawReport:     encodedReportMetadata,
-			ReportContext: []byte{},
+			ReportContext: make([]byte, reportContextLen),
 			Sigs:          generateRandomSignatures(),
 		},
 	}
@@ -2835,7 +2860,7 @@ func createReportAndMetadataForQueuePosition(t *testing.T, scheduler *ts.Transmi
 
 		report := &workflowpb.ReportResponse{
 			RawReport:     encodedReportMetadata,
-			ReportContext: []byte{},
+			ReportContext: make([]byte, reportContextLen),
 			Sigs:          generateRandomSignatures(),
 		}
 		request := &evm.WriteReportRequest{

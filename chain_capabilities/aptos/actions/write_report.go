@@ -39,6 +39,9 @@ import (
 // Set to 2x with margin for gas schedule changes.
 const ForwarderGasOverhead uint64 = 4000
 
+// reportContextLen is the OCR report context length signed by the consensus keyring and sliced off by the forwarder.
+const reportContextLen = 96
+
 // WriteReport validates and submits a signed report to the Aptos chain via the CRE forwarder.
 func (s *Aptos) WriteReport(
 	ctx context.Context,
@@ -501,6 +504,10 @@ func (s *Aptos) validateWriteReportInputs(requestMetadata capabilities.RequestMe
 	}
 	if len(request.Report.Sigs) == 0 {
 		return fmt.Errorf("no signatures provided")
+	}
+
+	if len(request.Report.ReportContext) != reportContextLen {
+		return fmt.Errorf("report context has invalid length: got %d, want %d", len(request.Report.ReportContext), reportContextLen)
 	}
 
 	return capcommon.ValidateReportMetadata(requestMetadata, request.Report.RawReport)

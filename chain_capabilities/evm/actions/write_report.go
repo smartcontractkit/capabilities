@@ -41,6 +41,9 @@ const UnknownIssueExecutingReceiverContractMessage = "receiver contract executio
 
 const microsecondsPerSecond = uint64(time.Second / time.Microsecond)
 
+// reportContextLen is the OCR report context length signed by every consensus keyring and expected by the forwarder.
+const reportContextLen = 96
+
 // ErrUnexpectedSuccessfulTransmission indicates we expected a failed transmission but found a successful one
 var ErrUnexpectedSuccessfulTransmission = errors.New("unexpected successful transmission")
 
@@ -743,6 +746,10 @@ func (e *EVM) validateInputsAndReportMetadata(requestMetadata capabilities.Reque
 	}
 	if len(request.Report.Sigs) == 0 {
 		return fmt.Errorf("no signatures provided")
+	}
+
+	if len(request.Report.ReportContext) != reportContextLen {
+		return fmt.Errorf("report context has invalid length: got %d, want %d", len(request.Report.ReportContext), reportContextLen)
 	}
 
 	if err := capcommon.ValidateReportMetadata(requestMetadata, request.Report.RawReport); err != nil {
