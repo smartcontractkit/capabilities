@@ -506,7 +506,7 @@ func TestWriteReport_InputValidation(t *testing.T) {
 		_, err := service.WriteReport(ctx, capabilities.RequestMetadata{WorkflowID: "wf-id"}, &evm.WriteReportRequest{
 			Receiver: testutils.NewAddress().Bytes(),
 			Report: &workflowpb.ReportResponse{
-				Sigs: generateRandomSignatures(),
+				Sigs:          generateRandomSignatures(),
 				ReportContext: make([]byte, reportContextLen),
 			},
 		})
