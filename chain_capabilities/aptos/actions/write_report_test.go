@@ -377,13 +377,23 @@ func TestWriteReport_Validation(t *testing.T) {
 
 		req := &aptoscap.WriteReportRequest{
 			Receiver: testReceiver[:],
-			Report:   &workflowpb.ReportResponse{RawReport: append(encoded, make([]byte, 6000)...), Sigs: fixedTestSignatures()},
+			Report:   &workflowpb.ReportResponse{ReportContext: make([]byte, reportContextLen), RawReport: append(encoded, make([]byte, 6000)...), Sigs: fixedTestSignatures()},
 		}
 		h.mockTransmission(TransmissionInfo{Success: false}).Once()
 
 		_, capErr := h.aptos.WriteReport(t.Context(), reqMeta, req)
 		require.NotNil(t, capErr)
 		require.Contains(t, capErr.Error(), "report size exceeds limit")
+	})
+
+	t.Run("Report context invalid length", func(t *testing.T) {
+		h := newTestHelper(t)
+		_, reqMeta, req := newReportFixture(t)
+		req.Report.ReportContext = make([]byte, reportContextLen+1)
+
+		_, capErr := h.aptos.WriteReport(t.Context(), reqMeta, req)
+		require.NotNil(t, capErr)
+		require.Contains(t, capErr.Error(), "report context has invalid length: got 97, want 96")
 	})
 }
 
