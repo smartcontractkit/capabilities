@@ -27,13 +27,28 @@ import (
 func TestEmbeddedOracles3_1ReachConsensus(t *testing.T) {
 	t.Parallel()
 	inproc := newNetwork()
+	oracles := testOracles3_1ReachConsensus(t, func(id int) Network {
+		network, err := embeddedNetwork(inproc, id)
+		require.NoError(t, err)
+		return network
+	})
+
+	for _, oracle := range oracles {
+		dir := oracle.(*dirOracle).dir
+		require.DirExists(t, dir)
+		require.NoError(t, oracle.Close())
+		assert.NoDirExists(t, dir, "Close removes the oracle's key value database")
+	}
+}
+
+// testOracles3_1ReachConsensus runs a DON of testInstances OCR 3.1 oracles, each over the networking network returns
+// for it, until every one transmits a count it read from its state. The oracles are closed when the test ends.
+func testOracles3_1ReachConsensus(t *testing.T, network func(id int) Network) []libocr.Oracle {
+	t.Helper()
 	reg := testRegistry3_1(t)
 	transmitted := make(chan transmission, 100)
 	oracles := make([]libocr.Oracle, testInstances)
 	for id := range testInstances {
-		network, err := embeddedNetwork(inproc, id)
-		require.NoError(t, err)
-
 		lggr := logger.Test(t)
 		oracle, err := NewRegistryOracle3_1(t.Context(), libocr.OCR3_1OracleArgs2[echoInfo]{
 			LocalConfig:            testLocalConfig(),
@@ -42,20 +57,13 @@ func TestEmbeddedOracles3_1ReachConsensus(t *testing.T) {
 			Database:               NewMemoryDB(fmt.Sprint(id), lggr),
 			Logger:                 logger.NewOCRWrapper(lggr, true, func(string) {}),
 			MetricsRegisterer:      prometheus.NewRegistry(),
-		}, network, testEmbeddedClient(t, id), reg, "test@1.0.0", 0)
+		}, network(id), testEmbeddedClient(t, id), reg, "test@1.0.0", 0)
 		require.NoError(t, err)
 		require.NoError(t, oracle.Start())
+		// Closing an oracle the test already closed only errors.
+		t.Cleanup(func() { _ = oracle.Close() })
 		oracles[id] = oracle
 	}
-
-	closed := false
-	t.Cleanup(func() {
-		if !closed {
-			for _, oracle := range oracles {
-				_ = oracle.Close()
-			}
-		}
-	})
 
 	counted := map[int]bool{}
 	timeout := time.After(30 * time.Second)
@@ -74,20 +82,14 @@ func TestEmbeddedOracles3_1ReachConsensus(t *testing.T) {
 		}
 	}
 
-	closed = true
-	for _, oracle := range oracles {
-		dir := oracle.(*dirOracle).dir
-		require.DirExists(t, dir)
-		require.NoError(t, oracle.Close())
-		assert.NoDirExists(t, dir, "Close removes the oracle's key value database")
-	}
+	return oracles
 }
 
-func TestNewRegistryOracle3_1NeedsEmbeddedNetworking(t *testing.T) {
+func TestNewRegistryOracle3_1NeedsOCR31Networking(t *testing.T) {
 	t.Parallel()
 	_, err := NewRegistryOracle3_1(t.Context(), libocr.OCR3_1OracleArgs2[echoInfo]{}, Network{},
 		testEmbeddedClient(t, 0), testRegistry3_1(t), "test@1.0.0", 0)
-	require.ErrorContains(t, err, "only in an embedded run")
+	require.ErrorContains(t, err, "no OCR 3.1 networking")
 }
 
 func TestNewRegistryOracle3_1NeedsTheConfig(t *testing.T) {

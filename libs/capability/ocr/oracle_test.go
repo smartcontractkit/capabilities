@@ -48,3 +48,10 @@ func TestNewRegistryOracleNeedsTheConfig(t *testing.T) {
 		&fakeRegistry{}, "test@1.0.0", 0)
 	require.Error(t, err)
 }
+
+func TestNewRegistryOracleNeedsOCRNetworking(t *testing.T) {
+	t.Parallel()
+	_, err := NewRegistryOracle(t.Context(), libocr.OCR3OracleArgs2[echoInfo]{}, Network{},
+		testEmbeddedClient(t, 0), &fakeRegistry{}, "test@1.0.0", 0)
+	require.ErrorContains(t, err, "no OCR networking")
+}

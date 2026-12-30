@@ -33,8 +33,9 @@ type Config struct {
 // Network is the node's networking, which a capability's oracles talk to each other over.
 type Network struct {
 	BinaryNetworkEndpointFactory ocrtypes.BinaryNetworkEndpointFactory
-	V2Bootstrappers              []commontypes.BootstrapperLocator
-	// BinaryNetworkEndpoint2Factory is the networking of OCR 3.1 oracles. Only an embedded run has it.
+	V2Bootstrappers []commontypes.BootstrapperLocator
+	// BinaryNetworkEndpoint2Factory is the networking of OCR 3.1 oracles: in-process for an embedded run, and the
+	// node's otherwise, which is nil when the node lends this process no such networking.
 	BinaryNetworkEndpoint2Factory ocrtypes.BinaryNetworkEndpoint2Factory
 }
 
@@ -72,8 +73,10 @@ func newNodeNetwork(i do.Injector) (Network, error) {
 		return Network{}, fmt.Errorf("failed to create OCR network client for %s: %w", cfg.URL, err)
 	}
 
+	v1, v2 := remote.NewClient(lggr, conn, cfg.PeerID)
 	return Network{
-		BinaryNetworkEndpointFactory: remote.NewClient(lggr, conn, cfg.PeerID),
-		V2Bootstrappers:              cfg.Bootstrappers,
+		BinaryNetworkEndpointFactory:  v1,
+		BinaryNetworkEndpoint2Factory: v2,
+		V2Bootstrappers:               cfg.Bootstrappers,
 	}, nil
 }

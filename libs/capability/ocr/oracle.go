@@ -24,6 +24,10 @@ import (
 // into args. The registry has synced by the time a capability starts, so a config that is missing is an error.
 func NewRegistryOracle[RI ReportInfo](ctx context.Context, args libocr.OCR3OracleArgs2[RI], network Network,
 	keystore keystoreocr.Client, reg registry.CapabilitiesRegistry, capabilityID string, donID uint32) (libocr.Oracle, error) {
+	if network.BinaryNetworkEndpointFactory == nil {
+		return nil, errors.New("no OCR networking, so this run can't have an OCR oracle")
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	config := &registryConfig{registry: reg, capabilityID: capabilityID, donID: donID,
@@ -36,13 +40,14 @@ func NewRegistryOracle[RI ReportInfo](ctx context.Context, args libocr.OCR3Oracl
 	return libocr.NewOracle(wire(args, network, id))
 }
 
-// NewRegistryOracle3_1 is NewRegistryOracle for an OCR 3.1 oracle, which runs the capability's OCR 3.1 config. Only an
-// embedded run has OCR 3.1 networking, so it fails in any other run. When args has no KeyValueDatabaseFactory, the
-// oracle keeps its state in a temporary directory, which Close removes.
+// NewRegistryOracle3_1 is NewRegistryOracle for an OCR 3.1 oracle, which runs the capability's OCR 3.1 config. It
+// fails when the run has no OCR 3.1 networking: an embedded run always has it, and a run or compat one has it when
+// the node lends its OCR 3.1 networking. When args has no KeyValueDatabaseFactory, the oracle keeps its state in a
+// temporary directory, which Close removes.
 func NewRegistryOracle3_1[RI ReportInfo](ctx context.Context, args libocr.OCR3_1OracleArgs2[RI], network Network,
 	keystore keystoreocr.Client, reg registry.CapabilitiesRegistry, capabilityID string, donID uint32) (libocr.Oracle, error) {
 	if network.BinaryNetworkEndpoint2Factory == nil {
-		return nil, errors.New("OCR 3.1 oracles run only in an embedded run, as only it has OCR 3.1 networking")
+		return nil, errors.New("no OCR 3.1 networking, so this run can't have an OCR 3.1 oracle")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
