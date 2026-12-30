@@ -5,7 +5,7 @@ package capabilities.storage.kvstore.x.v1;
 import "capability/feature/feature.proto";
 import "tools/generator/v1alpha/cre_metadata.proto";
 
-option (cre.feature.v1.in_progress) = "kvstore";
+option (cre.feature.v1.released) = "kvstore";
 
 // Metadata is the state of a stored key.
 message Metadata {

@@ -6,6 +6,45 @@ package capabilities.storage.kvstore.v1;
 
 import "tools/generator/v1alpha/cre_metadata.proto";
 
+// Metadata is the state of a stored key.
+message Metadata {
+  uint64 version = 1;
+}
+
+message GetRequest {
+  bytes key = 1;
+}
+
+message GetReply {
+  bool found = 1;
+
+  bytes value = 2;
+
+  // Metadata is the state of the key, which is only set when found is true.
+  Metadata metadata = 3;
+}
+
+message WriteRequest {
+  bytes key = 1;
+
+  bytes value = 2;
+
+  // IfMatchVersion is the version the key must have for the write to apply. 0 ignores the version.
+  uint64 if_match_version = 3;
+}
+
+message Done {
+  string status = 1;
+}
+
 service Client {
   option (tools.generator.v1alpha.capability) = { mode: MODE_DON, capability_id: "kvstore@1.0.0" };
+
+  rpc Get ( GetRequest ) returns ( GetReply );
+
+  rpc Upsert ( WriteRequest ) returns ( Done );
+
+  rpc Update ( WriteRequest ) returns ( Done );
+
+  rpc Delete ( GetRequest ) returns ( Done );
 }

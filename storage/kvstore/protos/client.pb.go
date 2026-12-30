@@ -302,7 +302,7 @@ const file_capabilities_storage_kvstore_x_v1_client_proto_rawDesc = "" +
 	"\x03Get\x12-.capabilities.storage.kvstore.x.v1.GetRequest\x1a+.capabilities.storage.kvstore.x.v1.GetReply\"\v\xaa\xbb\x18\akvstore\x12o\n" +
 	"\x06Upsert\x12/.capabilities.storage.kvstore.x.v1.WriteRequest\x1a'.capabilities.storage.kvstore.x.v1.Done\"\v\xaa\xbb\x18\akvstore\x12o\n" +
 	"\x06Update\x12/.capabilities.storage.kvstore.x.v1.WriteRequest\x1a'.capabilities.storage.kvstore.x.v1.Done\"\v\xaa\xbb\x18\akvstore\x12m\n" +
-	"\x06Delete\x12-.capabilities.storage.kvstore.x.v1.GetRequest\x1a'.capabilities.storage.kvstore.x.v1.Done\"\v\xaa\xbb\x18\akvstore\x1a\x15\x82\xb5\x18\x11\b\x01\x12\rkvstore@1.0.0B\v»\x18\akvstoreb\x06proto3"
+	"\x06Delete\x12-.capabilities.storage.kvstore.x.v1.GetRequest\x1a'.capabilities.storage.kvstore.x.v1.Done\"\v\xaa\xbb\x18\akvstore\x1a\x15\x82\xb5\x18\x11\b\x01\x12\rkvstore@1.0.0B\v\xb2\xbb\x18\akvstoreb\x06proto3"
 
 var (
 	file_capabilities_storage_kvstore_x_v1_client_proto_rawDescOnce sync.Once
