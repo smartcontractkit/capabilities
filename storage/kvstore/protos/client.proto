@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package capabilities.storage.kvstore.x.v1;
+
+import "capability/feature/feature.proto";
+import "tools/generator/v1alpha/cre_metadata.proto";
+
+option (cre.feature.v1.in_progress) = "kvstore";
+
+// Metadata is the state of a stored key.
+message Metadata {
+  uint64 version = 1 [(cre.feature.v1.field) = "kvstore"];
+}
+
+message GetRequest {
+  bytes key = 1 [(cre.feature.v1.field) = "kvstore"];
+}
+
+message GetReply {
+  bool found = 1 [(cre.feature.v1.field) = "kvstore"];
+  bytes value = 2 [(cre.feature.v1.field) = "kvstore"];
+  // Metadata is the state of the key, which is only set when found is true.
+  Metadata metadata = 3 [(cre.feature.v1.field) = "kvstore"];
+}
+
+message WriteRequest {
+  bytes key = 1 [(cre.feature.v1.field) = "kvstore"];
+  bytes value = 2 [(cre.feature.v1.field) = "kvstore"];
+  // IfMatchVersion is the version the key must have for the write to apply. 0 ignores the version.
+  uint64 if_match_version = 3 [(cre.feature.v1.field) = "kvstore"];
+}
+
+message Done {
+  string status = 1 [(cre.feature.v1.field) = "kvstore"];
+}
+
+service Client {
+  option (tools.generator.v1alpha.capability) = {
+    mode: MODE_DON
+    capability_id: "kvstore@1.0.0"
+  };
+
+  rpc Get(GetRequest) returns (GetReply) {
+    option (cre.feature.v1.method) = "kvstore";
+  }
+
+  rpc Upsert(WriteRequest) returns (Done) {
+    option (cre.feature.v1.method) = "kvstore";
+  }
+
+  rpc Update(WriteRequest) returns (Done) {
+    option (cre.feature.v1.method) = "kvstore";
+  }
+
+  rpc Delete(GetRequest) returns (Done) {
+    option (cre.feature.v1.method) = "kvstore";
+  }
+}
