@@ -33,7 +33,7 @@ type Config struct {
 // Network is the node's networking, which a capability's oracles talk to each other over.
 type Network struct {
 	BinaryNetworkEndpointFactory ocrtypes.BinaryNetworkEndpointFactory
-	V2Bootstrappers []commontypes.BootstrapperLocator
+	V2Bootstrappers              []commontypes.BootstrapperLocator
 	// BinaryNetworkEndpoint2Factory is the networking of OCR 3.1 oracles: in-process for an embedded run, and the
 	// node's otherwise, which is nil when the node lends this process no such networking.
 	BinaryNetworkEndpoint2Factory ocrtypes.BinaryNetworkEndpoint2Factory

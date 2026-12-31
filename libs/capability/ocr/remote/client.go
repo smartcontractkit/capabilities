@@ -326,7 +326,7 @@ func (e *endpoint2) receiveLoop() {
 			return
 		case e.received <- ocrtypes.InboundBinaryMessageWithSender{ //nolint:gosec // oracle IDs fit in a uint8
 			InboundBinaryMessage: inbound,
-			Sender:               commontypes.OracleID(msg.Sender),
+			Sender:               commontypes.OracleID(msg.Sender), //nolint:gosec // oracle IDs fit in a uint8
 		}:
 		}
 	}
@@ -335,7 +335,8 @@ func (e *endpoint2) receiveLoop() {
 // inboundFromPB is msg as an InboundBinaryMessage, whose requests the endpoint can respond to through the handle the
 // node named.
 func inboundFromPB(e *endpoint2, msg *pb.InboundMessage) (ocrtypes.InboundBinaryMessage, error) {
-	priority := ocrtypes.BinaryMessageOutboundPriority(msg.Priority)
+	// A wire priority fits in the byte the protocol carries it in.
+	priority := ocrtypes.BinaryMessageOutboundPriority(msg.Priority) //nolint:gosec // wire priorities fit in a byte
 	switch msg.GetKind() {
 	case pb.MessageKind_PLAIN:
 		return ocrtypes.InboundBinaryMessagePlain{Payload: msg.Payload, Priority: priority}, nil

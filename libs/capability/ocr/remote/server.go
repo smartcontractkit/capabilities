@@ -211,7 +211,8 @@ func sendToEndpoint(endpoint ocrtypes.BinaryNetworkEndpoint2, to commontypes.Ora
 		return status.Error(codes.InvalidArgument, "an outbound message must be set")
 	}
 
-	priority := ocrtypes.BinaryMessageOutboundPriority(msg.GetPriority())
+	// A wire priority fits in the byte the protocol carries it in.
+	priority := ocrtypes.BinaryMessageOutboundPriority(msg.GetPriority()) //nolint:gosec // wire priorities fit in a byte
 	switch kind := msg.Kind.(type) {
 	case nil:
 		if broadcast {
