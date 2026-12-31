@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -123,15 +122,35 @@ func (m *localMetadata) addOCR3Config(key string, config ocrtypes.ContractConfig
 }
 
 // ConfigForCapability is the config of a capability on the DON: only the OCR3 configs added to the run, as an
-// embedded run configures its capabilities itself.
-func (m *localMetadata) ConfigForCapability(ctx context.Context, _ string, donID uint32) (capabilities.CapabilityConfiguration, error) {
+// embedded run configures its capabilities itself. Each config's digest is made the capability's own, as a node's
+// registry gives every capability's oracles a digest of their own.
+func (m *localMetadata) ConfigForCapability(ctx context.Context, capabilityID string, donID uint32) (capabilities.CapabilityConfiguration, error) {
 	if _, err := m.DONByID(ctx, donID); err != nil {
 		return capabilities.CapabilityConfiguration{}, err
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return capabilities.CapabilityConfiguration{Ocr3Configs: maps.Clone(m.ocr3Configs)}, nil
+	configs := make(map[string]ocrtypes.ContractConfig, len(m.ocr3Configs))
+	for key, config := range m.ocr3Configs {
+		config.ConfigDigest = capabilityDigest(config.ConfigDigest, capabilityID)
+		configs[key] = config
+	}
+
+	return capabilities.CapabilityConfiguration{Ocr3Configs: configs}, nil
+}
+
+// capabilityDigest is digest made distinct for capabilityID, keeping its prefix. OCR endpoints and state are keyed by
+// digest, so capabilities that share a config, each running its own oracles in the run, would otherwise collide.
+func capabilityDigest(digest ocrtypes.ConfigDigest, capabilityID string) ocrtypes.ConfigDigest {
+	h := sha256.New()
+	h.Write(digest[:])
+	h.Write([]byte(capabilityID))
+
+	var derived ocrtypes.ConfigDigest
+	copy(derived[:], h.Sum(nil))
+	copy(derived[:2], digest[:2])
+	return derived
 }
 
 func (m *localMetadata) DONsForCapability(context.Context, string) ([]capabilities.DONWithNodes, error) {

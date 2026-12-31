@@ -96,7 +96,7 @@ func TestNewRegistryWithoutAProxyIsLocalOnly(t *testing.T) {
 }
 
 // TestRegistryAddOCR3Config checks a registry with no node gives every capability the run hosts the OCR3 configs added
-// to it, and that one with a node takes its config only from the node.
+// to it, each under a digest of the capability's own, and that one with a node takes its config only from the node.
 func TestRegistryAddOCR3Config(t *testing.T) {
 	reg, err := newRegistry(logger.Test(t), CapabilitiesConfig{CapabilityDonID: 1}, InstanceInfo{Total: 1}, testGRPC,
 		newTestGRPCOpts(t, prometheus.NewRegistry()))
@@ -113,7 +113,21 @@ func TestRegistryAddOCR3Config(t *testing.T) {
 	require.NoError(t, reg.AddOCR3Config("__default__", config))
 	got, err = reg.ConfigForCapability(t.Context(), fakeID, 1)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]ocrtypes.ContractConfig{"__default__": config}, got.Ocr3Configs)
+	require.Contains(t, got.Ocr3Configs, "__default__")
+	gotConfig := got.Ocr3Configs["__default__"]
+	assert.NotEqual(t, config.ConfigDigest, gotConfig.ConfigDigest, "the digest is the capability's own")
+	assert.Equal(t, config.ConfigDigest[:2], gotConfig.ConfigDigest[:2], "the digest keeps its prefix")
+	gotConfig.ConfigDigest = config.ConfigDigest
+	assert.Equal(t, config, gotConfig, "only the digest differs from the config added")
+
+	other, err := reg.ConfigForCapability(t.Context(), "other@1.0.0", 1)
+	require.NoError(t, err)
+	assert.NotEqual(t, got.Ocr3Configs["__default__"].ConfigDigest, other.Ocr3Configs["__default__"].ConfigDigest,
+		"capabilities sharing a config run oracles under different digests")
+
+	again, err := reg.ConfigForCapability(t.Context(), fakeID, 1)
+	require.NoError(t, err)
+	assert.Equal(t, got.Ocr3Configs, again.Ocr3Configs, "every instance derives the same digest")
 
 	withNode, err := newRegistry(logger.Test(t), CapabilitiesConfig{ProxyURL: "localhost:1"}, InstanceInfo{Total: 1}, testGRPC,
 		newTestGRPCOpts(t, prometheus.NewRegistry()))
