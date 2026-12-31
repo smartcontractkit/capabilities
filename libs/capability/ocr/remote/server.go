@@ -147,19 +147,32 @@ type request struct {
 	priority ocrtypes.BinaryMessageOutboundPriority
 }
 
-// requests is the requests an endpoint's stream may still see responses to.
+// maxRequests is how many requests an endpoint's stream holds the handles of. libocr doesn't respond to every
+// request, and a request carries no expiry, so past it the oldest is dropped.
+const maxRequests = 4096
+
+// requests is the requests an endpoint's stream may still see responses to, at most maxRequests of them.
 type requests struct {
 	mu       sync.Mutex
 	requests map[uint64]*request
 	next     uint64
+	// oldest is the lowest handle that may still be in requests. Handles are given in order, so it is the oldest
+	// request.
+	oldest uint64
 }
 
-// add names req by a handle for the process, which names it back in its response.
+// add names req by a handle for the process, which names it back in its response. Past maxRequests it drops the
+// oldest request. A response to it is then dropped too.
 func (r *requests) add(req *request) uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.next++
 	r.requests[r.next] = req
+	for len(r.requests) > maxRequests {
+		delete(r.requests, r.oldest)
+		r.oldest++
+	}
+
 	return r.next
 }
 
@@ -238,7 +251,9 @@ func sendToEndpoint(endpoint ocrtypes.BinaryNetworkEndpoint2, to commontypes.Ora
 	case *pb.OutboundMessage_ResponseTo:
 		req, ok := requests.take(kind.ResponseTo)
 		if !ok {
-			return status.Errorf(codes.InvalidArgument, "unknown request handle %d", kind.ResponseTo)
+			// The request was dropped because the table was full, or it was already answered. The remote oracle
+			// copes with a request that gets no response, so only this response is dropped.
+			return nil
 		}
 
 		// The response must carry its request's priority, whatever the process claims, or the node's networking

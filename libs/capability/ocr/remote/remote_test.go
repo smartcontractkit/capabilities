@@ -308,10 +308,40 @@ func TestEndpoint2(t *testing.T) {
 	received = receiveWithin(t, endpoint.Receive())
 	assert.Equal(t, ocrtypes.InboundBinaryMessageResponse{Payload: []byte("answered"), Priority: ocrtypes.BinaryMessagePriorityLow}, received.InboundBinaryMessage)
 
-	// A request can only be responded to once: a second response to it is one to a request the node never gave a
-	// handle, which fails the stream and closes the endpoint.
+	// A request can only be responded to once: a second response to it is dropped, and the endpoint stays open.
 	endpoint.SendTo(response, 1)
-	receiveWithin(t, hosted.closed)
+	after := ocrtypes.OutboundBinaryMessagePlain{Payload: []byte("after"), Priority: ocrtypes.BinaryMessagePriorityDefault}
+	endpoint.SendTo(after, 1)
+	assertSent2(t, hosted.sent, sent2{to: 1, msg: after})
+}
+
+// TestRequests_DropsOldestWhenFull checks the requests past maxRequests drop the oldest one still held, so a response
+// to it is no longer known, while every newer request is.
+func TestRequests_DropsOldestWhenFull(t *testing.T) {
+	t.Parallel()
+	r := &requests{requests: map[uint64]*request{}}
+	first := r.add(&request{})
+	second := r.add(&request{})
+	_, ok := r.take(second)
+	require.True(t, ok)
+
+	var last uint64
+	for range maxRequests - 1 {
+		last = r.add(&request{})
+	}
+
+	_, ok = r.take(first)
+	assert.True(t, ok)
+	first = r.add(&request{})
+	r.add(&request{})
+	assert.Len(t, r.requests, maxRequests)
+
+	_, ok = r.take(second + 1)
+	assert.False(t, ok)
+	_, ok = r.take(last)
+	assert.True(t, ok)
+	_, ok = r.take(first)
+	assert.True(t, ok)
 }
 
 func TestEndpoint2_NoHost(t *testing.T) {
@@ -322,9 +352,6 @@ func TestEndpoint2_NoHost(t *testing.T) {
 		ocrtypes.BinaryNetworkEndpoint2Config{}, ocrtypes.BinaryNetworkEndpoint2Config{})
 	require.ErrorContains(t, err, "the node lends this process no OCR 3.1 networking")
 }
-
-//go:fix inline
-func ptr[T any](v T) *T { return new(v) }
 
 func assertSent2(t *testing.T, ch <-chan sent2, want sent2) {
 	t.Helper()
