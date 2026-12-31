@@ -6,9 +6,9 @@ option go_package = "github.com/smartcontractkit/capabilities/libs/capability/oc
 
 // Network lends a process that runs an OCR oracle rage networking over the node's peer.
 service Network {
-  // Connect is the life of one BinaryNetworkEndpoint. The first request must be open. The node answers with opened
-  // once the endpoint is started, then with each message the endpoint receives. The endpoint is closed when the
-  // stream ends.
+  // Connect is the life of one BinaryNetworkEndpoint or BinaryNetworkEndpoint2. The first request must be open, for
+  // OCR 3 or OCR 3.1 respectively. The node answers with opened once the endpoint is started, then with each message
+  // the endpoint receives. The endpoint is closed when the stream ends.
   rpc Connect(stream EndpointRequest) returns (stream EndpointReply);
 }
 
@@ -22,6 +22,8 @@ message EndpointRequest {
     OpenRequest open = 1;
     SendToRequest send_to = 2;
     BroadcastRequest broadcast = 3;
+    SendTo2Request send_to2 = 4;
+    Broadcast2Request broadcast2 = 5;
   }
 }
 
@@ -30,7 +32,12 @@ message OpenRequest {
   repeated string peer_ids = 2;
   repeated BootstrapperLocator bootstrappers = 3;
   int64 f = 4;
+  // For an OCR 3 endpoint.
   EndpointLimits limits = 5;
+  // For an OCR 3.1 endpoint: the config for each outbound priority. The node answers an open with neither set with
+  // an error if it serves no OCR 3.1 networking.
+  Endpoint2Config default_priority_config = 6;
+  Endpoint2Config low_priority_config = 7;
 }
 
 message EndpointLimits {
@@ -39,6 +46,12 @@ message EndpointLimits {
   int64 messages_capacity_per_oracle = 3;
   double bytes_rate_per_oracle = 4;
   int64 bytes_capacity_per_oracle = 5;
+}
+
+message Endpoint2Config {
+  EndpointLimits limits = 1;
+  optional int64 override_incoming_message_buffer_size = 2;
+  optional int64 override_outgoing_message_buffer_size = 3;
 }
 
 message SendToRequest {
@@ -50,10 +63,37 @@ message BroadcastRequest {
   bytes payload = 1;
 }
 
+message SendTo2Request {
+  OutboundMessage msg = 1;
+  uint32 to = 2;
+}
+
+message Broadcast2Request {
+  OutboundMessage msg = 1;
+}
+
+// OutboundMessage is one message an OCR 3.1 endpoint sends, which is plain, a request that expects a response, or a
+// response to a request the endpoint received.
+message OutboundMessage {
+  bytes payload = 1;
+  int32 priority = 2;
+  oneof kind {
+    ResponsePolicy request = 3;
+    uint64 response_to = 4;
+  }
+}
+
+message ResponsePolicy {
+  int64 max_size = 1;
+  // When the response must be sent by, in milliseconds since the epoch.
+  int64 expiry_unix_millis = 2;
+}
+
 message EndpointReply {
   oneof reply {
     Opened opened = 1;
     Message message = 2;
+    InboundMessage message2 = 3;
   }
 }
 
@@ -62,4 +102,21 @@ message Opened {}
 message Message {
   bytes payload = 1;
   uint32 sender = 2;
+}
+
+// InboundMessage is one message an OCR 3.1 endpoint receives, which is plain, a request that wants a response, or a
+// response to a request the endpoint sent.
+message InboundMessage {
+  bytes payload = 1;
+  uint32 sender = 2;
+  int32 priority = 3;
+  MessageKind kind = 4;
+  // For a request: the handle the node gave it. The endpoint's response to the request must name it.
+  uint64 request_handle = 5;
+}
+
+enum MessageKind {
+  PLAIN = 0;
+  REQUEST = 1;
+  RESPONSE = 2;
 }

@@ -28,9 +28,9 @@ const (
 //
 // Network lends a process that runs an OCR oracle rage networking over the node's peer.
 type NetworkClient interface {
-	// Connect is the life of one BinaryNetworkEndpoint. The first request must be open. The node answers with opened
-	// once the endpoint is started, then with each message the endpoint receives. The endpoint is closed when the
-	// stream ends.
+	// Connect is the life of one BinaryNetworkEndpoint or BinaryNetworkEndpoint2. The first request must be open, for
+	// OCR 3 or OCR 3.1 respectively. The node answers with opened once the endpoint is started, then with each message
+	// the endpoint receives. The endpoint is closed when the stream ends.
 	Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[EndpointRequest, EndpointReply], error)
 }
 
@@ -61,9 +61,9 @@ type Network_ConnectClient = grpc.BidiStreamingClient[EndpointRequest, EndpointR
 //
 // Network lends a process that runs an OCR oracle rage networking over the node's peer.
 type NetworkServer interface {
-	// Connect is the life of one BinaryNetworkEndpoint. The first request must be open. The node answers with opened
-	// once the endpoint is started, then with each message the endpoint receives. The endpoint is closed when the
-	// stream ends.
+	// Connect is the life of one BinaryNetworkEndpoint or BinaryNetworkEndpoint2. The first request must be open, for
+	// OCR 3 or OCR 3.1 respectively. The node answers with opened once the endpoint is started, then with each message
+	// the endpoint receives. The endpoint is closed when the stream ends.
 	Connect(grpc.BidiStreamingServer[EndpointRequest, EndpointReply]) error
 	mustEmbedUnimplementedNetworkServer()
 }

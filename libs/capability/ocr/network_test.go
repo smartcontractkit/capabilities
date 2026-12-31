@@ -30,23 +30,43 @@ func TestRemoteOraclesReachConsensus(t *testing.T) {
 	testOraclesReachConsensus(t, func(id int) ocrtypes.BinaryNetworkEndpointFactory {
 		network, err := embeddedNetwork(inproc, id)
 		require.NoError(t, err)
-
-		lis := bufconn.Listen(1024 * 1024)
-		s := grpc.NewServer(grpc.MaxRecvMsgSize(remote.MaxMessageSize))
-		require.NoError(t, remote.RegisterServer(s, logger.Test(t), func(context.Context) (ocrtypes.BinaryNetworkEndpointFactory, error) {
-			return network.BinaryNetworkEndpointFactory, nil
-		}))
-		go func() { _ = s.Serve(lis) }()
-		t.Cleanup(s.Stop)
-
-		conn, err := grpc.NewClient("passthrough:///bufnet",
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
-			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
-		)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = conn.Close() })
-		return remote.NewClient(logger.Test(t), conn, network.BinaryNetworkEndpointFactory.PeerID())
+		return testRemoteNetwork(t, network).BinaryNetworkEndpointFactory
 	})
+}
+
+// TestRemoteOracles3_1ReachConsensus is TestRemoteOraclesReachConsensus for OCR 3.1 oracles, whose requests and
+// responses cross the network client and server.
+func TestRemoteOracles3_1ReachConsensus(t *testing.T) {
+	t.Parallel()
+	inproc := newNetwork()
+	testOracles3_1ReachConsensus(t, func(id int) Network {
+		network, err := embeddedNetwork(inproc, id)
+		require.NoError(t, err)
+		return testRemoteNetwork(t, network)
+	})
+}
+
+// testRemoteNetwork serves network the way a node serves its peer's networking, and is the network client of it.
+func testRemoteNetwork(t *testing.T, network Network) Network {
+	t.Helper()
+	lis := bufconn.Listen(1024 * 1024)
+	s := grpc.NewServer(grpc.MaxRecvMsgSize(remote.MaxMessageSize))
+	require.NoError(t, remote.RegisterServer(s, logger.Test(t), func(context.Context) (
+		ocrtypes.BinaryNetworkEndpointFactory, ocrtypes.BinaryNetworkEndpoint2Factory, error) {
+		return network.BinaryNetworkEndpointFactory, network.BinaryNetworkEndpoint2Factory, nil
+	}))
+	go func() { _ = s.Serve(lis) }()
+	t.Cleanup(s.Stop)
+
+	conn, err := grpc.NewClient("passthrough:///bufnet",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	v1, v2 := remote.NewClient(logger.Test(t), conn, network.BinaryNetworkEndpointFactory.PeerID())
+	return Network{BinaryNetworkEndpointFactory: v1, BinaryNetworkEndpoint2Factory: v2,
+		V2Bootstrappers: network.V2Bootstrappers}
 }
 
 // testOraclesReachConsensus runs a DON of testInstances oracles, each over the networking newFactory returns, and

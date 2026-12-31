@@ -21,6 +21,55 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type MessageKind int32
+
+const (
+	MessageKind_PLAIN    MessageKind = 0
+	MessageKind_REQUEST  MessageKind = 1
+	MessageKind_RESPONSE MessageKind = 2
+)
+
+// Enum value maps for MessageKind.
+var (
+	MessageKind_name = map[int32]string{
+		0: "PLAIN",
+		1: "REQUEST",
+		2: "RESPONSE",
+	}
+	MessageKind_value = map[string]int32{
+		"PLAIN":    0,
+		"REQUEST":  1,
+		"RESPONSE": 2,
+	}
+)
+
+func (x MessageKind) Enum() *MessageKind {
+	p := new(MessageKind)
+	*p = x
+	return p
+}
+
+func (x MessageKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MessageKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_network_proto_enumTypes[0].Descriptor()
+}
+
+func (MessageKind) Type() protoreflect.EnumType {
+	return &file_network_proto_enumTypes[0]
+}
+
+func (x MessageKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MessageKind.Descriptor instead.
+func (MessageKind) EnumDescriptor() ([]byte, []int) {
+	return file_network_proto_rawDescGZIP(), []int{0}
+}
+
 type BootstrapperLocator struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	PeerId        string                 `protobuf:"bytes,1,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
@@ -80,6 +129,8 @@ type EndpointRequest struct {
 	//	*EndpointRequest_Open
 	//	*EndpointRequest_SendTo
 	//	*EndpointRequest_Broadcast
+	//	*EndpointRequest_SendTo2
+	//	*EndpointRequest_Broadcast2
 	Request       isEndpointRequest_Request `protobuf_oneof:"request"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -149,6 +200,24 @@ func (x *EndpointRequest) GetBroadcast() *BroadcastRequest {
 	return nil
 }
 
+func (x *EndpointRequest) GetSendTo2() *SendTo2Request {
+	if x != nil {
+		if x, ok := x.Request.(*EndpointRequest_SendTo2); ok {
+			return x.SendTo2
+		}
+	}
+	return nil
+}
+
+func (x *EndpointRequest) GetBroadcast2() *Broadcast2Request {
+	if x != nil {
+		if x, ok := x.Request.(*EndpointRequest_Broadcast2); ok {
+			return x.Broadcast2
+		}
+	}
+	return nil
+}
+
 type isEndpointRequest_Request interface {
 	isEndpointRequest_Request()
 }
@@ -165,11 +234,23 @@ type EndpointRequest_Broadcast struct {
 	Broadcast *BroadcastRequest `protobuf:"bytes,3,opt,name=broadcast,proto3,oneof"`
 }
 
+type EndpointRequest_SendTo2 struct {
+	SendTo2 *SendTo2Request `protobuf:"bytes,4,opt,name=send_to2,json=sendTo2,proto3,oneof"`
+}
+
+type EndpointRequest_Broadcast2 struct {
+	Broadcast2 *Broadcast2Request `protobuf:"bytes,5,opt,name=broadcast2,proto3,oneof"`
+}
+
 func (*EndpointRequest_Open) isEndpointRequest_Request() {}
 
 func (*EndpointRequest_SendTo) isEndpointRequest_Request() {}
 
 func (*EndpointRequest_Broadcast) isEndpointRequest_Request() {}
+
+func (*EndpointRequest_SendTo2) isEndpointRequest_Request() {}
+
+func (*EndpointRequest_Broadcast2) isEndpointRequest_Request() {}
 
 type OpenRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -177,9 +258,14 @@ type OpenRequest struct {
 	PeerIds       []string               `protobuf:"bytes,2,rep,name=peer_ids,json=peerIds,proto3" json:"peer_ids,omitempty"`
 	Bootstrappers []*BootstrapperLocator `protobuf:"bytes,3,rep,name=bootstrappers,proto3" json:"bootstrappers,omitempty"`
 	F             int64                  `protobuf:"varint,4,opt,name=f,proto3" json:"f,omitempty"`
-	Limits        *EndpointLimits        `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// For an OCR 3 endpoint.
+	Limits *EndpointLimits `protobuf:"bytes,5,opt,name=limits,proto3" json:"limits,omitempty"`
+	// For an OCR 3.1 endpoint: the config for each outbound priority. The node answers an open with neither set with
+	// an error if it serves no OCR 3.1 networking.
+	DefaultPriorityConfig *Endpoint2Config `protobuf:"bytes,6,opt,name=default_priority_config,json=defaultPriorityConfig,proto3" json:"default_priority_config,omitempty"`
+	LowPriorityConfig     *Endpoint2Config `protobuf:"bytes,7,opt,name=low_priority_config,json=lowPriorityConfig,proto3" json:"low_priority_config,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *OpenRequest) Reset() {
@@ -243,6 +329,20 @@ func (x *OpenRequest) GetF() int64 {
 func (x *OpenRequest) GetLimits() *EndpointLimits {
 	if x != nil {
 		return x.Limits
+	}
+	return nil
+}
+
+func (x *OpenRequest) GetDefaultPriorityConfig() *Endpoint2Config {
+	if x != nil {
+		return x.DefaultPriorityConfig
+	}
+	return nil
+}
+
+func (x *OpenRequest) GetLowPriorityConfig() *Endpoint2Config {
+	if x != nil {
+		return x.LowPriorityConfig
 	}
 	return nil
 }
@@ -323,6 +423,66 @@ func (x *EndpointLimits) GetBytesCapacityPerOracle() int64 {
 	return 0
 }
 
+type Endpoint2Config struct {
+	state                             protoimpl.MessageState `protogen:"open.v1"`
+	Limits                            *EndpointLimits        `protobuf:"bytes,1,opt,name=limits,proto3" json:"limits,omitempty"`
+	OverrideIncomingMessageBufferSize *int64                 `protobuf:"varint,2,opt,name=override_incoming_message_buffer_size,json=overrideIncomingMessageBufferSize,proto3,oneof" json:"override_incoming_message_buffer_size,omitempty"`
+	OverrideOutgoingMessageBufferSize *int64                 `protobuf:"varint,3,opt,name=override_outgoing_message_buffer_size,json=overrideOutgoingMessageBufferSize,proto3,oneof" json:"override_outgoing_message_buffer_size,omitempty"`
+	unknownFields                     protoimpl.UnknownFields
+	sizeCache                         protoimpl.SizeCache
+}
+
+func (x *Endpoint2Config) Reset() {
+	*x = Endpoint2Config{}
+	mi := &file_network_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Endpoint2Config) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Endpoint2Config) ProtoMessage() {}
+
+func (x *Endpoint2Config) ProtoReflect() protoreflect.Message {
+	mi := &file_network_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Endpoint2Config.ProtoReflect.Descriptor instead.
+func (*Endpoint2Config) Descriptor() ([]byte, []int) {
+	return file_network_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Endpoint2Config) GetLimits() *EndpointLimits {
+	if x != nil {
+		return x.Limits
+	}
+	return nil
+}
+
+func (x *Endpoint2Config) GetOverrideIncomingMessageBufferSize() int64 {
+	if x != nil && x.OverrideIncomingMessageBufferSize != nil {
+		return *x.OverrideIncomingMessageBufferSize
+	}
+	return 0
+}
+
+func (x *Endpoint2Config) GetOverrideOutgoingMessageBufferSize() int64 {
+	if x != nil && x.OverrideOutgoingMessageBufferSize != nil {
+		return *x.OverrideOutgoingMessageBufferSize
+	}
+	return 0
+}
+
 type SendToRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Payload       []byte                 `protobuf:"bytes,1,opt,name=payload,proto3" json:"payload,omitempty"`
@@ -333,7 +493,7 @@ type SendToRequest struct {
 
 func (x *SendToRequest) Reset() {
 	*x = SendToRequest{}
-	mi := &file_network_proto_msgTypes[4]
+	mi := &file_network_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -345,7 +505,7 @@ func (x *SendToRequest) String() string {
 func (*SendToRequest) ProtoMessage() {}
 
 func (x *SendToRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[4]
+	mi := &file_network_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -358,7 +518,7 @@ func (x *SendToRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendToRequest.ProtoReflect.Descriptor instead.
 func (*SendToRequest) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{4}
+	return file_network_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *SendToRequest) GetPayload() []byte {
@@ -384,7 +544,7 @@ type BroadcastRequest struct {
 
 func (x *BroadcastRequest) Reset() {
 	*x = BroadcastRequest{}
-	mi := &file_network_proto_msgTypes[5]
+	mi := &file_network_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -396,7 +556,7 @@ func (x *BroadcastRequest) String() string {
 func (*BroadcastRequest) ProtoMessage() {}
 
 func (x *BroadcastRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[5]
+	mi := &file_network_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -409,7 +569,7 @@ func (x *BroadcastRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BroadcastRequest.ProtoReflect.Descriptor instead.
 func (*BroadcastRequest) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{5}
+	return file_network_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BroadcastRequest) GetPayload() []byte {
@@ -419,12 +579,262 @@ func (x *BroadcastRequest) GetPayload() []byte {
 	return nil
 }
 
+type SendTo2Request struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Msg           *OutboundMessage       `protobuf:"bytes,1,opt,name=msg,proto3" json:"msg,omitempty"`
+	To            uint32                 `protobuf:"varint,2,opt,name=to,proto3" json:"to,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendTo2Request) Reset() {
+	*x = SendTo2Request{}
+	mi := &file_network_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendTo2Request) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendTo2Request) ProtoMessage() {}
+
+func (x *SendTo2Request) ProtoReflect() protoreflect.Message {
+	mi := &file_network_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendTo2Request.ProtoReflect.Descriptor instead.
+func (*SendTo2Request) Descriptor() ([]byte, []int) {
+	return file_network_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *SendTo2Request) GetMsg() *OutboundMessage {
+	if x != nil {
+		return x.Msg
+	}
+	return nil
+}
+
+func (x *SendTo2Request) GetTo() uint32 {
+	if x != nil {
+		return x.To
+	}
+	return 0
+}
+
+type Broadcast2Request struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Msg           *OutboundMessage       `protobuf:"bytes,1,opt,name=msg,proto3" json:"msg,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Broadcast2Request) Reset() {
+	*x = Broadcast2Request{}
+	mi := &file_network_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Broadcast2Request) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Broadcast2Request) ProtoMessage() {}
+
+func (x *Broadcast2Request) ProtoReflect() protoreflect.Message {
+	mi := &file_network_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Broadcast2Request.ProtoReflect.Descriptor instead.
+func (*Broadcast2Request) Descriptor() ([]byte, []int) {
+	return file_network_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Broadcast2Request) GetMsg() *OutboundMessage {
+	if x != nil {
+		return x.Msg
+	}
+	return nil
+}
+
+// OutboundMessage is one message an OCR 3.1 endpoint sends, which is plain, a request that expects a response, or a
+// response to a request the endpoint received.
+type OutboundMessage struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Payload  []byte                 `protobuf:"bytes,1,opt,name=payload,proto3" json:"payload,omitempty"`
+	Priority int32                  `protobuf:"varint,2,opt,name=priority,proto3" json:"priority,omitempty"`
+	// Types that are valid to be assigned to Kind:
+	//
+	//	*OutboundMessage_Request
+	//	*OutboundMessage_ResponseTo
+	Kind          isOutboundMessage_Kind `protobuf_oneof:"kind"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OutboundMessage) Reset() {
+	*x = OutboundMessage{}
+	mi := &file_network_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OutboundMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OutboundMessage) ProtoMessage() {}
+
+func (x *OutboundMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_network_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OutboundMessage.ProtoReflect.Descriptor instead.
+func (*OutboundMessage) Descriptor() ([]byte, []int) {
+	return file_network_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *OutboundMessage) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *OutboundMessage) GetPriority() int32 {
+	if x != nil {
+		return x.Priority
+	}
+	return 0
+}
+
+func (x *OutboundMessage) GetKind() isOutboundMessage_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *OutboundMessage) GetRequest() *ResponsePolicy {
+	if x != nil {
+		if x, ok := x.Kind.(*OutboundMessage_Request); ok {
+			return x.Request
+		}
+	}
+	return nil
+}
+
+func (x *OutboundMessage) GetResponseTo() uint64 {
+	if x != nil {
+		if x, ok := x.Kind.(*OutboundMessage_ResponseTo); ok {
+			return x.ResponseTo
+		}
+	}
+	return 0
+}
+
+type isOutboundMessage_Kind interface {
+	isOutboundMessage_Kind()
+}
+
+type OutboundMessage_Request struct {
+	Request *ResponsePolicy `protobuf:"bytes,3,opt,name=request,proto3,oneof"`
+}
+
+type OutboundMessage_ResponseTo struct {
+	ResponseTo uint64 `protobuf:"varint,4,opt,name=response_to,json=responseTo,proto3,oneof"`
+}
+
+func (*OutboundMessage_Request) isOutboundMessage_Kind() {}
+
+func (*OutboundMessage_ResponseTo) isOutboundMessage_Kind() {}
+
+type ResponsePolicy struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	MaxSize int64                  `protobuf:"varint,1,opt,name=max_size,json=maxSize,proto3" json:"max_size,omitempty"`
+	// When the response must be sent by, in milliseconds since the epoch.
+	ExpiryUnixMillis int64 `protobuf:"varint,2,opt,name=expiry_unix_millis,json=expiryUnixMillis,proto3" json:"expiry_unix_millis,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ResponsePolicy) Reset() {
+	*x = ResponsePolicy{}
+	mi := &file_network_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResponsePolicy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResponsePolicy) ProtoMessage() {}
+
+func (x *ResponsePolicy) ProtoReflect() protoreflect.Message {
+	mi := &file_network_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResponsePolicy.ProtoReflect.Descriptor instead.
+func (*ResponsePolicy) Descriptor() ([]byte, []int) {
+	return file_network_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ResponsePolicy) GetMaxSize() int64 {
+	if x != nil {
+		return x.MaxSize
+	}
+	return 0
+}
+
+func (x *ResponsePolicy) GetExpiryUnixMillis() int64 {
+	if x != nil {
+		return x.ExpiryUnixMillis
+	}
+	return 0
+}
+
 type EndpointReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Reply:
 	//
 	//	*EndpointReply_Opened
 	//	*EndpointReply_Message
+	//	*EndpointReply_Message2
 	Reply         isEndpointReply_Reply `protobuf_oneof:"reply"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -432,7 +842,7 @@ type EndpointReply struct {
 
 func (x *EndpointReply) Reset() {
 	*x = EndpointReply{}
-	mi := &file_network_proto_msgTypes[6]
+	mi := &file_network_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -444,7 +854,7 @@ func (x *EndpointReply) String() string {
 func (*EndpointReply) ProtoMessage() {}
 
 func (x *EndpointReply) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[6]
+	mi := &file_network_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -457,7 +867,7 @@ func (x *EndpointReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndpointReply.ProtoReflect.Descriptor instead.
 func (*EndpointReply) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{6}
+	return file_network_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *EndpointReply) GetReply() isEndpointReply_Reply {
@@ -485,6 +895,15 @@ func (x *EndpointReply) GetMessage() *Message {
 	return nil
 }
 
+func (x *EndpointReply) GetMessage2() *InboundMessage {
+	if x != nil {
+		if x, ok := x.Reply.(*EndpointReply_Message2); ok {
+			return x.Message2
+		}
+	}
+	return nil
+}
+
 type isEndpointReply_Reply interface {
 	isEndpointReply_Reply()
 }
@@ -497,9 +916,15 @@ type EndpointReply_Message struct {
 	Message *Message `protobuf:"bytes,2,opt,name=message,proto3,oneof"`
 }
 
+type EndpointReply_Message2 struct {
+	Message2 *InboundMessage `protobuf:"bytes,3,opt,name=message2,proto3,oneof"`
+}
+
 func (*EndpointReply_Opened) isEndpointReply_Reply() {}
 
 func (*EndpointReply_Message) isEndpointReply_Reply() {}
+
+func (*EndpointReply_Message2) isEndpointReply_Reply() {}
 
 type Opened struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -509,7 +934,7 @@ type Opened struct {
 
 func (x *Opened) Reset() {
 	*x = Opened{}
-	mi := &file_network_proto_msgTypes[7]
+	mi := &file_network_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -521,7 +946,7 @@ func (x *Opened) String() string {
 func (*Opened) ProtoMessage() {}
 
 func (x *Opened) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[7]
+	mi := &file_network_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -534,7 +959,7 @@ func (x *Opened) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Opened.ProtoReflect.Descriptor instead.
 func (*Opened) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{7}
+	return file_network_proto_rawDescGZIP(), []int{12}
 }
 
 type Message struct {
@@ -547,7 +972,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_network_proto_msgTypes[8]
+	mi := &file_network_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -559,7 +984,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[8]
+	mi := &file_network_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -572,7 +997,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{8}
+	return file_network_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Message) GetPayload() []byte {
@@ -589,6 +1014,85 @@ func (x *Message) GetSender() uint32 {
 	return 0
 }
 
+// InboundMessage is one message an OCR 3.1 endpoint receives, which is plain, a request that wants a response, or a
+// response to a request the endpoint sent.
+type InboundMessage struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Payload  []byte                 `protobuf:"bytes,1,opt,name=payload,proto3" json:"payload,omitempty"`
+	Sender   uint32                 `protobuf:"varint,2,opt,name=sender,proto3" json:"sender,omitempty"`
+	Priority int32                  `protobuf:"varint,3,opt,name=priority,proto3" json:"priority,omitempty"`
+	Kind     MessageKind            `protobuf:"varint,4,opt,name=kind,proto3,enum=capabilities.ocr.remote.internal.pb.MessageKind" json:"kind,omitempty"`
+	// For a request: the handle the node gave it. The endpoint's response to the request must name it.
+	RequestHandle uint64 `protobuf:"varint,5,opt,name=request_handle,json=requestHandle,proto3" json:"request_handle,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InboundMessage) Reset() {
+	*x = InboundMessage{}
+	mi := &file_network_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InboundMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InboundMessage) ProtoMessage() {}
+
+func (x *InboundMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_network_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InboundMessage.ProtoReflect.Descriptor instead.
+func (*InboundMessage) Descriptor() ([]byte, []int) {
+	return file_network_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *InboundMessage) GetPayload() []byte {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *InboundMessage) GetSender() uint32 {
+	if x != nil {
+		return x.Sender
+	}
+	return 0
+}
+
+func (x *InboundMessage) GetPriority() int32 {
+	if x != nil {
+		return x.Priority
+	}
+	return 0
+}
+
+func (x *InboundMessage) GetKind() MessageKind {
+	if x != nil {
+		return x.Kind
+	}
+	return MessageKind_PLAIN
+}
+
+func (x *InboundMessage) GetRequestHandle() uint64 {
+	if x != nil {
+		return x.RequestHandle
+	}
+	return 0
+}
+
 var File_network_proto protoreflect.FileDescriptor
 
 const file_network_proto_rawDesc = "" +
@@ -596,37 +1100,75 @@ const file_network_proto_rawDesc = "" +
 	"\rnetwork.proto\x12#capabilities.ocr.remote.internal.pb\"D\n" +
 	"\x13BootstrapperLocator\x12\x17\n" +
 	"\apeer_id\x18\x01 \x01(\tR\x06peerId\x12\x14\n" +
-	"\x05addrs\x18\x02 \x03(\tR\x05addrs\"\x8a\x02\n" +
+	"\x05addrs\x18\x02 \x03(\tR\x05addrs\"\xb6\x03\n" +
 	"\x0fEndpointRequest\x12F\n" +
 	"\x04open\x18\x01 \x01(\v20.capabilities.ocr.remote.internal.pb.OpenRequestH\x00R\x04open\x12M\n" +
 	"\asend_to\x18\x02 \x01(\v22.capabilities.ocr.remote.internal.pb.SendToRequestH\x00R\x06sendTo\x12U\n" +
-	"\tbroadcast\x18\x03 \x01(\v25.capabilities.ocr.remote.internal.pb.BroadcastRequestH\x00R\tbroadcastB\t\n" +
-	"\arequest\"\x88\x02\n" +
+	"\tbroadcast\x18\x03 \x01(\v25.capabilities.ocr.remote.internal.pb.BroadcastRequestH\x00R\tbroadcast\x12P\n" +
+	"\bsend_to2\x18\x04 \x01(\v23.capabilities.ocr.remote.internal.pb.SendTo2RequestH\x00R\asendTo2\x12X\n" +
+	"\n" +
+	"broadcast2\x18\x05 \x01(\v26.capabilities.ocr.remote.internal.pb.Broadcast2RequestH\x00R\n" +
+	"broadcast2B\t\n" +
+	"\arequest\"\xdc\x03\n" +
 	"\vOpenRequest\x12#\n" +
 	"\rconfig_digest\x18\x01 \x01(\fR\fconfigDigest\x12\x19\n" +
 	"\bpeer_ids\x18\x02 \x03(\tR\apeerIds\x12^\n" +
 	"\rbootstrappers\x18\x03 \x03(\v28.capabilities.ocr.remote.internal.pb.BootstrapperLocatorR\rbootstrappers\x12\f\n" +
 	"\x01f\x18\x04 \x01(\x03R\x01f\x12K\n" +
-	"\x06limits\x18\x05 \x01(\v23.capabilities.ocr.remote.internal.pb.EndpointLimitsR\x06limits\"\xa6\x02\n" +
+	"\x06limits\x18\x05 \x01(\v23.capabilities.ocr.remote.internal.pb.EndpointLimitsR\x06limits\x12l\n" +
+	"\x17default_priority_config\x18\x06 \x01(\v24.capabilities.ocr.remote.internal.pb.Endpoint2ConfigR\x15defaultPriorityConfig\x12d\n" +
+	"\x13low_priority_config\x18\a \x01(\v24.capabilities.ocr.remote.internal.pb.Endpoint2ConfigR\x11lowPriorityConfig\"\xa6\x02\n" +
 	"\x0eEndpointLimits\x12,\n" +
 	"\x12max_message_length\x18\x01 \x01(\x03R\x10maxMessageLength\x127\n" +
 	"\x18messages_rate_per_oracle\x18\x02 \x01(\x01R\x15messagesRatePerOracle\x12?\n" +
 	"\x1cmessages_capacity_per_oracle\x18\x03 \x01(\x03R\x19messagesCapacityPerOracle\x121\n" +
 	"\x15bytes_rate_per_oracle\x18\x04 \x01(\x01R\x12bytesRatePerOracle\x129\n" +
-	"\x19bytes_capacity_per_oracle\x18\x05 \x01(\x03R\x16bytesCapacityPerOracle\"9\n" +
+	"\x19bytes_capacity_per_oracle\x18\x05 \x01(\x03R\x16bytesCapacityPerOracle\"\xe0\x02\n" +
+	"\x0fEndpoint2Config\x12K\n" +
+	"\x06limits\x18\x01 \x01(\v23.capabilities.ocr.remote.internal.pb.EndpointLimitsR\x06limits\x12U\n" +
+	"%override_incoming_message_buffer_size\x18\x02 \x01(\x03H\x00R!overrideIncomingMessageBufferSize\x88\x01\x01\x12U\n" +
+	"%override_outgoing_message_buffer_size\x18\x03 \x01(\x03H\x01R!overrideOutgoingMessageBufferSize\x88\x01\x01B(\n" +
+	"&_override_incoming_message_buffer_sizeB(\n" +
+	"&_override_outgoing_message_buffer_size\"9\n" +
 	"\rSendToRequest\x12\x18\n" +
 	"\apayload\x18\x01 \x01(\fR\apayload\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\rR\x02to\",\n" +
 	"\x10BroadcastRequest\x12\x18\n" +
-	"\apayload\x18\x01 \x01(\fR\apayload\"\xa9\x01\n" +
+	"\apayload\x18\x01 \x01(\fR\apayload\"h\n" +
+	"\x0eSendTo2Request\x12F\n" +
+	"\x03msg\x18\x01 \x01(\v24.capabilities.ocr.remote.internal.pb.OutboundMessageR\x03msg\x12\x0e\n" +
+	"\x02to\x18\x02 \x01(\rR\x02to\"[\n" +
+	"\x11Broadcast2Request\x12F\n" +
+	"\x03msg\x18\x01 \x01(\v24.capabilities.ocr.remote.internal.pb.OutboundMessageR\x03msg\"\xc3\x01\n" +
+	"\x0fOutboundMessage\x12\x18\n" +
+	"\apayload\x18\x01 \x01(\fR\apayload\x12\x1a\n" +
+	"\bpriority\x18\x02 \x01(\x05R\bpriority\x12O\n" +
+	"\arequest\x18\x03 \x01(\v23.capabilities.ocr.remote.internal.pb.ResponsePolicyH\x00R\arequest\x12!\n" +
+	"\vresponse_to\x18\x04 \x01(\x04H\x00R\n" +
+	"responseToB\x06\n" +
+	"\x04kind\"Y\n" +
+	"\x0eResponsePolicy\x12\x19\n" +
+	"\bmax_size\x18\x01 \x01(\x03R\amaxSize\x12,\n" +
+	"\x12expiry_unix_millis\x18\x02 \x01(\x03R\x10expiryUnixMillis\"\xfc\x01\n" +
 	"\rEndpointReply\x12E\n" +
 	"\x06opened\x18\x01 \x01(\v2+.capabilities.ocr.remote.internal.pb.OpenedH\x00R\x06opened\x12H\n" +
-	"\amessage\x18\x02 \x01(\v2,.capabilities.ocr.remote.internal.pb.MessageH\x00R\amessageB\a\n" +
+	"\amessage\x18\x02 \x01(\v2,.capabilities.ocr.remote.internal.pb.MessageH\x00R\amessage\x12Q\n" +
+	"\bmessage2\x18\x03 \x01(\v23.capabilities.ocr.remote.internal.pb.InboundMessageH\x00R\bmessage2B\a\n" +
 	"\x05reply\"\b\n" +
 	"\x06Opened\";\n" +
 	"\aMessage\x12\x18\n" +
 	"\apayload\x18\x01 \x01(\fR\apayload\x12\x16\n" +
-	"\x06sender\x18\x02 \x01(\rR\x06sender2\x82\x01\n" +
+	"\x06sender\x18\x02 \x01(\rR\x06sender\"\xcb\x01\n" +
+	"\x0eInboundMessage\x12\x18\n" +
+	"\apayload\x18\x01 \x01(\fR\apayload\x12\x16\n" +
+	"\x06sender\x18\x02 \x01(\rR\x06sender\x12\x1a\n" +
+	"\bpriority\x18\x03 \x01(\x05R\bpriority\x12D\n" +
+	"\x04kind\x18\x04 \x01(\x0e20.capabilities.ocr.remote.internal.pb.MessageKindR\x04kind\x12%\n" +
+	"\x0erequest_handle\x18\x05 \x01(\x04R\rrequestHandle*3\n" +
+	"\vMessageKind\x12\t\n" +
+	"\x05PLAIN\x10\x00\x12\v\n" +
+	"\aREQUEST\x10\x01\x12\f\n" +
+	"\bRESPONSE\x10\x022\x82\x01\n" +
 	"\aNetwork\x12w\n" +
 	"\aConnect\x124.capabilities.ocr.remote.internal.pb.EndpointRequest\x1a2.capabilities.ocr.remote.internal.pb.EndpointReply(\x010\x01BQZOgithub.com/smartcontractkit/capabilities/libs/capability/ocr/remote/internal/pbb\x06proto3"
 
@@ -642,33 +1184,51 @@ func file_network_proto_rawDescGZIP() []byte {
 	return file_network_proto_rawDescData
 }
 
-var file_network_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_network_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_network_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_network_proto_goTypes = []any{
-	(*BootstrapperLocator)(nil), // 0: capabilities.ocr.remote.internal.pb.BootstrapperLocator
-	(*EndpointRequest)(nil),     // 1: capabilities.ocr.remote.internal.pb.EndpointRequest
-	(*OpenRequest)(nil),         // 2: capabilities.ocr.remote.internal.pb.OpenRequest
-	(*EndpointLimits)(nil),      // 3: capabilities.ocr.remote.internal.pb.EndpointLimits
-	(*SendToRequest)(nil),       // 4: capabilities.ocr.remote.internal.pb.SendToRequest
-	(*BroadcastRequest)(nil),    // 5: capabilities.ocr.remote.internal.pb.BroadcastRequest
-	(*EndpointReply)(nil),       // 6: capabilities.ocr.remote.internal.pb.EndpointReply
-	(*Opened)(nil),              // 7: capabilities.ocr.remote.internal.pb.Opened
-	(*Message)(nil),             // 8: capabilities.ocr.remote.internal.pb.Message
+	(MessageKind)(0),            // 0: capabilities.ocr.remote.internal.pb.MessageKind
+	(*BootstrapperLocator)(nil), // 1: capabilities.ocr.remote.internal.pb.BootstrapperLocator
+	(*EndpointRequest)(nil),     // 2: capabilities.ocr.remote.internal.pb.EndpointRequest
+	(*OpenRequest)(nil),         // 3: capabilities.ocr.remote.internal.pb.OpenRequest
+	(*EndpointLimits)(nil),      // 4: capabilities.ocr.remote.internal.pb.EndpointLimits
+	(*Endpoint2Config)(nil),     // 5: capabilities.ocr.remote.internal.pb.Endpoint2Config
+	(*SendToRequest)(nil),       // 6: capabilities.ocr.remote.internal.pb.SendToRequest
+	(*BroadcastRequest)(nil),    // 7: capabilities.ocr.remote.internal.pb.BroadcastRequest
+	(*SendTo2Request)(nil),      // 8: capabilities.ocr.remote.internal.pb.SendTo2Request
+	(*Broadcast2Request)(nil),   // 9: capabilities.ocr.remote.internal.pb.Broadcast2Request
+	(*OutboundMessage)(nil),     // 10: capabilities.ocr.remote.internal.pb.OutboundMessage
+	(*ResponsePolicy)(nil),      // 11: capabilities.ocr.remote.internal.pb.ResponsePolicy
+	(*EndpointReply)(nil),       // 12: capabilities.ocr.remote.internal.pb.EndpointReply
+	(*Opened)(nil),              // 13: capabilities.ocr.remote.internal.pb.Opened
+	(*Message)(nil),             // 14: capabilities.ocr.remote.internal.pb.Message
+	(*InboundMessage)(nil),      // 15: capabilities.ocr.remote.internal.pb.InboundMessage
 }
 var file_network_proto_depIdxs = []int32{
-	2, // 0: capabilities.ocr.remote.internal.pb.EndpointRequest.open:type_name -> capabilities.ocr.remote.internal.pb.OpenRequest
-	4, // 1: capabilities.ocr.remote.internal.pb.EndpointRequest.send_to:type_name -> capabilities.ocr.remote.internal.pb.SendToRequest
-	5, // 2: capabilities.ocr.remote.internal.pb.EndpointRequest.broadcast:type_name -> capabilities.ocr.remote.internal.pb.BroadcastRequest
-	0, // 3: capabilities.ocr.remote.internal.pb.OpenRequest.bootstrappers:type_name -> capabilities.ocr.remote.internal.pb.BootstrapperLocator
-	3, // 4: capabilities.ocr.remote.internal.pb.OpenRequest.limits:type_name -> capabilities.ocr.remote.internal.pb.EndpointLimits
-	7, // 5: capabilities.ocr.remote.internal.pb.EndpointReply.opened:type_name -> capabilities.ocr.remote.internal.pb.Opened
-	8, // 6: capabilities.ocr.remote.internal.pb.EndpointReply.message:type_name -> capabilities.ocr.remote.internal.pb.Message
-	1, // 7: capabilities.ocr.remote.internal.pb.Network.Connect:input_type -> capabilities.ocr.remote.internal.pb.EndpointRequest
-	6, // 8: capabilities.ocr.remote.internal.pb.Network.Connect:output_type -> capabilities.ocr.remote.internal.pb.EndpointReply
-	8, // [8:9] is the sub-list for method output_type
-	7, // [7:8] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	3,  // 0: capabilities.ocr.remote.internal.pb.EndpointRequest.open:type_name -> capabilities.ocr.remote.internal.pb.OpenRequest
+	6,  // 1: capabilities.ocr.remote.internal.pb.EndpointRequest.send_to:type_name -> capabilities.ocr.remote.internal.pb.SendToRequest
+	7,  // 2: capabilities.ocr.remote.internal.pb.EndpointRequest.broadcast:type_name -> capabilities.ocr.remote.internal.pb.BroadcastRequest
+	8,  // 3: capabilities.ocr.remote.internal.pb.EndpointRequest.send_to2:type_name -> capabilities.ocr.remote.internal.pb.SendTo2Request
+	9,  // 4: capabilities.ocr.remote.internal.pb.EndpointRequest.broadcast2:type_name -> capabilities.ocr.remote.internal.pb.Broadcast2Request
+	1,  // 5: capabilities.ocr.remote.internal.pb.OpenRequest.bootstrappers:type_name -> capabilities.ocr.remote.internal.pb.BootstrapperLocator
+	4,  // 6: capabilities.ocr.remote.internal.pb.OpenRequest.limits:type_name -> capabilities.ocr.remote.internal.pb.EndpointLimits
+	5,  // 7: capabilities.ocr.remote.internal.pb.OpenRequest.default_priority_config:type_name -> capabilities.ocr.remote.internal.pb.Endpoint2Config
+	5,  // 8: capabilities.ocr.remote.internal.pb.OpenRequest.low_priority_config:type_name -> capabilities.ocr.remote.internal.pb.Endpoint2Config
+	4,  // 9: capabilities.ocr.remote.internal.pb.Endpoint2Config.limits:type_name -> capabilities.ocr.remote.internal.pb.EndpointLimits
+	10, // 10: capabilities.ocr.remote.internal.pb.SendTo2Request.msg:type_name -> capabilities.ocr.remote.internal.pb.OutboundMessage
+	10, // 11: capabilities.ocr.remote.internal.pb.Broadcast2Request.msg:type_name -> capabilities.ocr.remote.internal.pb.OutboundMessage
+	11, // 12: capabilities.ocr.remote.internal.pb.OutboundMessage.request:type_name -> capabilities.ocr.remote.internal.pb.ResponsePolicy
+	13, // 13: capabilities.ocr.remote.internal.pb.EndpointReply.opened:type_name -> capabilities.ocr.remote.internal.pb.Opened
+	14, // 14: capabilities.ocr.remote.internal.pb.EndpointReply.message:type_name -> capabilities.ocr.remote.internal.pb.Message
+	15, // 15: capabilities.ocr.remote.internal.pb.EndpointReply.message2:type_name -> capabilities.ocr.remote.internal.pb.InboundMessage
+	0,  // 16: capabilities.ocr.remote.internal.pb.InboundMessage.kind:type_name -> capabilities.ocr.remote.internal.pb.MessageKind
+	2,  // 17: capabilities.ocr.remote.internal.pb.Network.Connect:input_type -> capabilities.ocr.remote.internal.pb.EndpointRequest
+	12, // 18: capabilities.ocr.remote.internal.pb.Network.Connect:output_type -> capabilities.ocr.remote.internal.pb.EndpointReply
+	18, // [18:19] is the sub-list for method output_type
+	17, // [17:18] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_network_proto_init() }
@@ -680,23 +1240,32 @@ func file_network_proto_init() {
 		(*EndpointRequest_Open)(nil),
 		(*EndpointRequest_SendTo)(nil),
 		(*EndpointRequest_Broadcast)(nil),
+		(*EndpointRequest_SendTo2)(nil),
+		(*EndpointRequest_Broadcast2)(nil),
 	}
-	file_network_proto_msgTypes[6].OneofWrappers = []any{
+	file_network_proto_msgTypes[4].OneofWrappers = []any{}
+	file_network_proto_msgTypes[9].OneofWrappers = []any{
+		(*OutboundMessage_Request)(nil),
+		(*OutboundMessage_ResponseTo)(nil),
+	}
+	file_network_proto_msgTypes[11].OneofWrappers = []any{
 		(*EndpointReply_Opened)(nil),
 		(*EndpointReply_Message)(nil),
+		(*EndpointReply_Message2)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_network_proto_rawDesc), len(file_network_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   9,
+			NumEnums:      1,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_network_proto_goTypes,
 		DependencyIndexes: file_network_proto_depIdxs,
+		EnumInfos:         file_network_proto_enumTypes,
 		MessageInfos:      file_network_proto_msgTypes,
 	}.Build()
 	File_network_proto = out.File
