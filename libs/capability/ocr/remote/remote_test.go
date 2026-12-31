@@ -245,12 +245,12 @@ func TestEndpoint2(t *testing.T) {
 
 	digest := ocrtypes.ConfigDigest{7}
 	defaultConfig := ocrtypes.BinaryNetworkEndpoint2Config{
-		BinaryNetworkEndpointLimits:       ocrtypes.BinaryNetworkEndpointLimits{MaxMessageLength: 10, MessagesRatePerOracle: 1.5},
-		OverrideOutgoingMessageBufferSize: ptr(9),
+		MaxMessageLength: 10, MessagesRatePerOracle: 1.5,
+		OverrideOutgoingMessageBufferSize: new(9),
 	}
 	lowConfig := ocrtypes.BinaryNetworkEndpoint2Config{
-		BinaryNetworkEndpointLimits:       ocrtypes.BinaryNetworkEndpointLimits{MaxMessageLength: 20, BytesRatePerOracle: 2.5},
-		OverrideIncomingMessageBufferSize: ptr(8),
+		MaxMessageLength: 20, BytesRatePerOracle: 2.5,
+		OverrideIncomingMessageBufferSize: new(8),
 	}
 	endpoint, err := factory.NewEndpoint(digest, []string{"a", "b"}, nil, defaultConfig, lowConfig)
 	require.NoError(t, err)
@@ -323,7 +323,8 @@ func TestEndpoint2_NoHost(t *testing.T) {
 	require.ErrorContains(t, err, "the node lends this process no OCR 3.1 networking")
 }
 
-func ptr[T any](v T) *T { return &v }
+//go:fix inline
+func ptr[T any](v T) *T { return new(v) }
 
 func assertSent2(t *testing.T, ch <-chan sent2, want sent2) {
 	t.Helper()
