@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/samber/do/v2"
@@ -28,7 +29,10 @@ import (
 const ConfigNamespace = "kvstore"
 
 // Config is how the node operator configures the kvstore capability.
-type Config struct{}
+type Config struct {
+	// Dir is the directory the store persists to, which the node operator must set.
+	Dir string
+}
 
 // init provides Config however the capability is run, so whoever embeds it gets its defaults without providing it.
 func init() {
@@ -89,7 +93,7 @@ func newRegistryOracle(i do.Injector) (NewOracle, error) {
 }
 
 // service implements the kvstore capability: a key value store whose writes every node of the DON agrees on with OCR,
-// and which it keeps in memory.
+// and which it persists to disk.
 type service struct {
 	services.Service
 	lggr      logger.Logger
@@ -103,7 +107,7 @@ type service struct {
 var _ protos.ClientCapability = (*service)(nil)
 
 func newService(lggr logger.Logger, cfg Config, newOracle NewOracle) *service {
-	st := newStore()
+	st := newStore(cfg.Dir)
 	pw := newPending()
 	s := &service{lggr: lggr, cfg: cfg, store: st, pending: pw, newOracle: newOracle}
 	s.Service = services.Config{
@@ -120,6 +124,16 @@ func (s *service) Description() string {
 
 // start makes the oracle and starts it.
 func (s *service) start(ctx context.Context) error {
+	if s.cfg.Dir == "" {
+		return fmt.Errorf("kvstore config requires a directory to store to")
+	}
+	if err := os.MkdirAll(s.cfg.Dir, 0o755); err != nil {
+		return fmt.Errorf("failed to make the store's directory: %w", err)
+	}
+	if err := s.store.open(); err != nil {
+		return fmt.Errorf("failed to open the store: %w", err)
+	}
+
 	// These values set to the maximum permitted, response time for config update is not critical
 	localOcrConfig := ocrtypes.LocalConfig{
 		BlockchainTimeout:                  time.Second * 20,

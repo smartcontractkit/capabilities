@@ -21,16 +21,16 @@ var metadata = capabilities.RequestMetadata{WorkflowID: "workflow-id"}
 // instances is how many instances the tests run: a node runs its capability alone, a DON runs several together.
 const instances = 4
 
-func start(t *testing.T, cfg Config, n int) protostest.ClientInstances {
+func start(t *testing.T, n int) protostest.ClientInstances {
 	t.Helper()
 
 	return capabilitytest.Start(t, New, n, capability.WithProvider(func(i *capability.Injector) error {
-		return i.ProvideValue(&cfg)
+		return i.ProvideValue(&Config{Dir: t.TempDir()})
 	}))
 }
 
 func TestNew(t *testing.T) {
-	c := start(t, Config{}, 1)[0]
+	c := start(t, 1)[0]
 
 	info, err := c.Info(t.Context())
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestNewWithoutDependencies(t *testing.T) {
 }
 
 func TestStore(t *testing.T) {
-	c := start(t, Config{}, instances)
+	c := start(t, instances)
 	ctx := t.Context()
 
 	t.Run("get a key that is not stored", func(t *testing.T) {
@@ -124,7 +124,7 @@ func TestStore(t *testing.T) {
 
 func TestStoreSequentialExecutions(t *testing.T) {
 	// Each execution of a workflow has its own metadata, so each write must have its own request ID.
-	c := start(t, Config{}, instances)
+	c := start(t, instances)
 	ctx := t.Context()
 
 	executions := 10
@@ -140,4 +140,24 @@ func TestStoreSequentialExecutions(t *testing.T) {
 		assert.Equal(t, []byte{byte(i)}, reply.Response.Value)
 		assert.Equal(t, uint64(i+1), reply.Response.Metadata.Version)
 	}
+}
+
+func TestStorePersists(t *testing.T) {
+	dir := t.TempDir()
+
+	s := newStore(dir)
+	require.NoError(t, s.apply(write{RequestID: "1", Op: opUpsert, Key: []byte("a"), Value: []byte("1")}))
+	require.NoError(t, s.apply(write{RequestID: "2", Op: opUpsert, Key: []byte("b"), Value: []byte("2")}))
+	require.NoError(t, s.apply(write{RequestID: "3", Op: opDelete, Key: []byte("b")}))
+
+	// A new store over the same directory loads what the first one wrote.
+	reopened := newStore(dir)
+	require.NoError(t, reopened.open())
+	e, ok := reopened.get([]byte("a"))
+	assert.True(t, ok)
+	assert.Equal(t, []byte("1"), e.Value)
+	assert.Equal(t, uint64(1), e.Version)
+
+	_, ok = reopened.get([]byte("b"))
+	assert.False(t, ok, "the deleted key must stay deleted")
 }

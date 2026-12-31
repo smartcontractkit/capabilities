@@ -1,8 +1,12 @@
 package service
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -60,14 +64,53 @@ func unmarshalWrites(b []byte) ([]write, error) {
 	return ws, nil
 }
 
-// store is the kvstore's in-memory key value store.
+// dataFile is the file the store persists to, within its directory.
+const dataFile = "kvstore.json"
+
+// store is the kvstore's key value store, which it holds in memory and persists to disk, so it survives a restart.
 type store struct {
-	mu sync.Mutex
-	m  map[string]entry
+	mu  sync.Mutex
+	m   map[string]entry
+	dir string
 }
 
-func newStore() *store {
-	return &store{m: map[string]entry{}}
+func newStore(dir string) *store {
+	return &store{m: map[string]entry{}, dir: dir}
+}
+
+// persisted is the store's on disk form. Keys are base64, as they are arbitrary bytes and JSON map keys are strings.
+type persisted map[string]entry
+
+// open loads the persisted store, if there is one, into memory.
+func (s *store) open() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	b, err := os.ReadFile(filepath.Join(s.dir, dataFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read the store: %w", err)
+	}
+
+	var p persisted
+	if err = json.Unmarshal(b, &p); err != nil {
+		return fmt.Errorf("failed to unmarshal the store: %w", err)
+	}
+
+	m := make(map[string]entry, len(p))
+	for k, e := range p {
+		key, err := base64.StdEncoding.DecodeString(k)
+		if err != nil {
+			return fmt.Errorf("failed to decode the key %q: %w", k, err)
+		}
+
+		m[string(key)] = e
+	}
+	s.m = m
+
+	return nil
 }
 
 // get returns the key's entry and whether it is stored.
@@ -111,6 +154,43 @@ func (s *store) apply(w write) error {
 		}
 
 		delete(s.m, key)
+	}
+
+	return s.persistLocked()
+}
+
+// persistLocked writes the store to disk, replacing the previous file atomically. The caller holds s.mu.
+func (s *store) persistLocked() error {
+	p := make(persisted, len(s.m))
+	for k, e := range s.m {
+		p[base64.StdEncoding.EncodeToString([]byte(k))] = e
+	}
+
+	b, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("failed to marshal the store: %w", err)
+	}
+
+	path := filepath.Join(s.dir, dataFile)
+	tmp, err := os.CreateTemp(s.dir, dataFile+".tmp*")
+	if err != nil {
+		return fmt.Errorf("failed to create the store's temporary file: %w", err)
+	}
+	defer os.Remove(tmp.Name()) // A no-op once the file is renamed.
+
+	if _, err = tmp.Write(b); err != nil {
+		tmp.Close()
+		return fmt.Errorf("failed to write the store: %w", err)
+	}
+	if err = tmp.Sync(); err != nil {
+		tmp.Close()
+		return fmt.Errorf("failed to sync the store: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("failed to close the store's temporary file: %w", err)
+	}
+	if err = os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("failed to replace the store: %w", err)
 	}
 
 	return nil
